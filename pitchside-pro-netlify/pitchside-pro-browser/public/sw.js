@@ -1,5 +1,5 @@
 const CACHE_NAME = 'pitchside-pro-v1';
-const APP_SHELL = ['/', '/manifest.webmanifest'];
+const APP_SHELL = [self.registration.scope, new URL('manifest.webmanifest', self.registration.scope).toString()];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(APP_SHELL)));
   self.skipWaiting();
@@ -13,5 +13,5 @@ self.addEventListener('fetch', event => {
   event.respondWith(caches.match(event.request).then(cached => cached || fetch(event.request).then(response => {
     if (response.ok) { const copy = response.clone(); caches.open(CACHE_NAME).then(cache => cache.put(event.request, copy)); }
     return response;
-  }).catch(() => caches.match('/'))));
+  }).catch(() => caches.match(self.registration.scope))));
 });
