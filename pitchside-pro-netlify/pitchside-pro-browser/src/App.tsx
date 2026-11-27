@@ -56,7 +56,7 @@ const localOnSnapshot = (ref, next, error) => {
     return () => { const current = roomListeners.get(ref.key) || []; roomListeners.set(ref.key, current.filter(fn => fn !== next)); };
   } catch (err) { if (error) error(err); return () => {}; }
 };
-const doc = (...parts) => firebaseEnabled ? firebaseDoc(db, ...parts) : localDoc(...parts);
+const doc = (firestore, ...parts) => firebaseEnabled ? firebaseDoc(firestore, ...parts) : localDoc(...parts);
 const setDoc = (...args) => firebaseEnabled ? firebaseSetDoc(...args) : localSetDoc(...args);
 const getDoc = (...args) => firebaseEnabled ? firebaseGetDoc(...args) : localGetDoc(...args);
 const updateDoc = (...args) => firebaseEnabled ? firebaseUpdateDoc(...args) : localUpdateDoc(...args);
@@ -953,7 +953,8 @@ export default function App() {
       setRoomCode(code);
     } catch (err) {
       console.error(err);
-      setErrorMsg('Failed to create room.');
+      const reason = err?.code || err?.message || 'Unknown Firebase error';
+      setErrorMsg(`Failed to create room (${reason}). Check Firestore rules and Firebase Authentication settings.`);
     } finally {
       setLoadingAction(false);
     }
