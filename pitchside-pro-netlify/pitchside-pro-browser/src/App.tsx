@@ -2126,17 +2126,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Quick Bid Controls (+1M, +5M, +10M, Custom) */}
-              {myTeam && (() => {
-                const baseNext = roomData.auction.highestBidderId ? roomData.auction.currentBid + 1 : currentAuctionPlayer.basePrice;
-                const spotsLeft = roomData.settings.squadSize - (myTeam.roster?.length || 0);
-                const maxAllowed = myTeam.budget - Math.max(0, (spotsLeft - 1) * 3);
-                const isWinning = roomData.auction.highestBidderId === user?.uid;
-
-                return (
-                  <div className="space-y-3">
-                    <div className="flex justify-between text-xs text-slate-400">
-                      <span>Max Legal Bid: <strong className="text-white">${Math.max(0, maxAllowed)}M</strong></span>
               {/* Streamlined +1M / +2M Bidding Controls */}
               {myTeam && (() => {
                 const currentLeadingBid = roomData.auction.highestBidderId ? roomData.auction.currentBid : (currentAuctionPlayer.basePrice - 1);
