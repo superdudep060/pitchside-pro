@@ -2253,6 +2253,90 @@ export default function App() {
         </main>
       )}
 
+      {/* PHASE 2: STARTING XI & TACTICS */}
+      {activeTab === 'tactics' && (roomData.status === 'TACTICS' || roomData.status === 'LEAGUE') && myTeam && (() => {
+        const formationKey = myTeam.formation || '4-3-3';
+        const formation = FORMATIONS[formationKey] || FORMATIONS['4-3-3'];
+        const startingXI = myTeam.startingXI || [];
+        const starters = new Set(startingXI);
+        const bench = (myTeam.roster || []).filter(id => !starters.has(id)).map(id => playersMap[id]).filter(Boolean);
+        const selectedPlayer = selectedSlotIdx === null ? null : playersMap[startingXI[selectedSlotIdx]];
+        const teamConfirmed = !!myTeam.tacticsConfirmed;
+        const allConfirmed = Object.values(teamsMap).every(team => team.isAI || team.tacticsConfirmed);
+        const xiPlayers = startingXI.map(id => playersMap[id]).filter(Boolean);
+        const averageRating = xiPlayers.length ? (xiPlayers.reduce((sum, p) => sum + p.ovr, 0) / xiPlayers.length).toFixed(1) : '—';
+
+        return (
+          <main className="max-w-7xl mx-auto w-full px-4 py-6 space-y-6 page-enter">
+            <section className="rounded-2xl border border-emerald-500/20 bg-gradient-to-br from-[#0d1c1a] via-[#0d1526] to-[#0d1526] p-5 sm:p-7 shadow-2xl shadow-emerald-950/20">
+              <div className="flex flex-wrap items-start justify-between gap-4 mb-6">
+                <div>
+                  <div className="flex items-center gap-2 text-emerald-300 text-xs font-black uppercase tracking-[.18em]"><Sparkles className="w-4 h-4"/> Matchday prep</div>
+                  <h1 className="text-2xl sm:text-3xl font-black text-white mt-2">Build your Starting XI</h1>
+                  <p className="text-sm text-slate-400 mt-1">Choose a shape, tap a position, then pick a player from your squad.</p>
+                </div>
+                <div className="flex gap-2">
+                  <div className="rounded-xl border border-slate-700 bg-slate-950/70 px-4 py-2 text-center"><span className="block text-[10px] uppercase tracking-wider text-slate-500">Squad rating</span><strong className="text-lg text-amber-300">{averageRating}</strong></div>
+                  <div className="rounded-xl border border-slate-700 bg-slate-950/70 px-4 py-2 text-center"><span className="block text-[10px] uppercase tracking-wider text-slate-500">Ready</span><strong className="text-lg text-emerald-300">{startingXI.length}/11</strong></div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 mb-4">
+                {Object.entries(FORMATIONS).map(([key, option]) => (
+                  <button key={key} onClick={() => handleChangeFormation(key)} disabled={roomData.status !== 'TACTICS'}
+                    className={`px-3.5 py-2 rounded-xl border text-xs font-extrabold transition-all duration-200 ${formationKey === key ? 'bg-emerald-400 text-slate-950 border-emerald-300 shadow-lg shadow-emerald-500/20' : 'bg-slate-950/70 text-slate-300 border-slate-700 hover:border-emerald-500/60 hover:text-white'} disabled:opacity-60`}>
+                    {key}<span className="hidden sm:inline text-[10px] ml-1.5 opacity-75">{option.label.replace(key, '').trim()}</span>
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid lg:grid-cols-[1.35fr_.85fr] gap-5">
+                <div className="pitch-surface relative min-h-[440px] sm:min-h-[540px] rounded-2xl overflow-hidden border border-emerald-200/20 shadow-inner">
+                  <div className="pitch-halfway"/><div className="pitch-circle"/>
+                  <div className="pitch-box pitch-box-top"/><div className="pitch-box pitch-box-bottom"/>
+                  {formation.slots.map((slot, idx) => {
+                    const player = playersMap[startingXI[idx]];
+                    const isSelected = selectedSlotIdx === idx;
+                    return <button key={slot.id} onClick={() => roomData.status === 'TACTICS' && setSelectedSlotIdx(isSelected ? null : idx)} disabled={roomData.status !== 'TACTICS'}
+                      style={{ left: `${slot.x}%`, top: `${slot.y}%`, animationDelay: `${idx * 45}ms` }}
+                      className={`absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1 group player-enter disabled:cursor-default`}>
+                      <span className={`w-10 h-10 sm:w-12 sm:h-12 rounded-full border-2 flex items-center justify-center text-xs font-black shadow-xl transition-all duration-200 group-hover:scale-110 ${isSelected ? 'border-amber-300 bg-amber-400 text-slate-950 scale-110 ring-4 ring-amber-300/20' : player ? 'border-emerald-200 bg-slate-950/90 text-white group-hover:border-white' : 'border-white/40 bg-slate-950/65 text-slate-300 group-hover:border-emerald-300'}`}>{player?.ovr ?? slot.label}</span>
+                      <span className="max-w-[88px] truncate rounded-md bg-slate-950/85 px-1.5 py-0.5 text-[9px] sm:text-[10px] font-bold text-white">{player?.name || `Add ${slot.label}`}</span>
+                    </button>;
+                  })}
+                  <span className="absolute bottom-3 left-1/2 -translate-x-1/2 text-[9px] font-black uppercase tracking-[.25em] text-white/40">{formationKey} • {formation.label}</span>
+                </div>
+
+                <aside className="rounded-2xl border border-slate-800 bg-slate-950/70 p-4 sm:p-5">
+                  <div className="flex items-center justify-between gap-2 mb-3"><h2 className="font-black text-white">{selectedSlotIdx === null ? 'Your squad' : `Choose for ${formation.slots[selectedSlotIdx]?.label}`}</h2>{selectedSlotIdx !== null && <button onClick={() => setSelectedSlotIdx(null)} className="text-xs text-slate-400 hover:text-white">Cancel</button>}</div>
+                  {selectedSlotIdx !== null && selectedPlayer && <button onClick={() => handleAssignPlayerToSlot(selectedPlayer.id)} className="w-full mb-2 flex items-center justify-between rounded-xl border border-emerald-400/30 bg-emerald-500/10 p-3 text-left hover:bg-emerald-500/20 transition"><span className="text-xs text-emerald-200">Keep current player</span><strong className="text-white text-xs">{selectedPlayer.name}</strong></button>}
+                  <div className="space-y-2 max-h-[440px] overflow-y-auto pr-1">
+                    {(selectedSlotIdx === null ? xiPlayers : bench).map((player, idx) => (
+                      <button key={player.id} onClick={() => selectedSlotIdx !== null && handleAssignPlayerToSlot(player.id)} disabled={selectedSlotIdx === null || roomData.status !== 'TACTICS'}
+                        style={{ animationDelay: `${idx * 25}ms` }} className="w-full player-enter flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/80 p-2.5 text-left transition-all hover:-translate-y-0.5 hover:border-emerald-500/50 hover:bg-slate-800 disabled:cursor-default disabled:hover:translate-y-0">
+                        <span className={`w-10 h-10 rounded-lg flex items-center justify-center font-black text-sm shrink-0 ${getOvrBadgeStyle(player.ovr)}`}>{player.ovr}</span>
+                        <span className="min-w-0 flex-1"><strong className="block truncate text-xs text-white">{player.name}</strong><span className="text-[10px] text-slate-400">{player.pos} · Age {player.age}</span></span>
+                        {selectedSlotIdx !== null && <span className="text-[10px] font-bold text-emerald-300">Select</span>}
+                      </button>
+                    ))}
+                    {selectedSlotIdx !== null && bench.length === 0 && <p className="rounded-xl border border-dashed border-slate-700 p-4 text-xs text-slate-400">Every player is already in the XI. Select a starter above to swap positions.</p>}
+                  </div>
+                  <div className="mt-4 border-t border-slate-800 pt-4 flex flex-wrap items-center justify-between gap-3">
+                    <span className={`text-xs font-bold flex items-center gap-1.5 ${teamConfirmed ? 'text-emerald-300' : 'text-amber-300'}`}><CheckCircle className="w-4 h-4"/>{teamConfirmed ? 'Lineup confirmed' : 'Lineup needs confirmation'}</span>
+                    {roomData.status === 'TACTICS' && <button onClick={handleConfirmTactics} disabled={teamConfirmed || startingXI.length < 11 || loadingAction} className="rounded-xl bg-emerald-400 px-4 py-2.5 text-xs font-black text-slate-950 transition hover:bg-emerald-300 hover:shadow-lg hover:shadow-emerald-500/20 disabled:cursor-not-allowed disabled:bg-slate-700 disabled:text-slate-400">{teamConfirmed ? 'Confirmed ✓' : 'Confirm lineup'}</button>}
+                  </div>
+                </aside>
+              </div>
+            </section>
+
+            {roomData.status === 'TACTICS' && isHost && <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-amber-500/20 bg-amber-500/5 p-4 sm:p-5">
+              <div><h2 className="font-black text-white">Ready for kickoff?</h2><p className="text-xs text-slate-400 mt-1">{allConfirmed ? 'Every manager has confirmed their XI.' : 'Waiting for managers to confirm their XI.'}</p></div>
+              <button onClick={handleKickoffLeagueSeason} disabled={!allConfirmed || loadingAction} className="flex items-center gap-2 rounded-xl bg-amber-400 px-5 py-3 text-sm font-black text-slate-950 transition hover:bg-amber-300 hover:shadow-lg hover:shadow-amber-500/20 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-500"><Play className="w-4 h-4"/>{loadingAction ? 'Preparing…' : 'Kick off season'}</button>
+            </section>}
+          </main>
+        );
+      })()}
+
       {/* ==================================================================== */}
       {/* PHASE 3: SEPARATE & INDEPENDENT LIVE MATCH CENTER                    */}
       {/* ==================================================================== */}
