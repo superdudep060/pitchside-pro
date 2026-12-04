@@ -272,6 +272,7 @@ const AI_CLUBS = [
 ];
 
 const TEAM_COLORS = ['#10b981', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#06b6d4', '#f97316'];
+const SEASON_BUDGET_BOOST = 50;
 const REGEN_FIRST_NAMES = ['Mateo', 'Lucas', 'Enzo', 'Thiago', 'Noah', 'Liam', 'Hugo', 'Leo', 'Gabriel', 'Arthur', 'Rafael', 'Santi'];
 const REGEN_LAST_NAMES = ['Silva', 'Hernández', 'Moreau', 'Rossi', 'Kovacic', 'Vargas', 'Lindqvist', 'Mendes', 'Gómez', 'De Vries', 'Costa', 'Bauer'];
 
@@ -692,6 +693,8 @@ export default function App() {
   const [joinCodeInput, setJoinCodeInput] = useState('');
   const [startingBudgetConfig, setStartingBudgetConfig] = useState(140);
   const [squadSizeConfig, setSquadSizeConfig] = useState(12);
+  const [auctionSecondsConfig, setAuctionSecondsConfig] = useState(15);
+  const [maxManagersConfig, setMaxManagersConfig] = useState(8);
   const [aiFillConfig, setAiFillConfig] = useState(true);
 
   // Room & Live Match Playback State
@@ -854,7 +857,8 @@ export default function App() {
       }
 
       // Smart AI Bidding
-      if (timeRemaining < 10500 && timeRemaining > 1500 && Math.random() < 0.48) {
+      const aiBidWindow = (roomData.settings.auctionSeconds || 15) * 700;
+      if (timeRemaining < aiBidWindow && timeRemaining > 1500 && Math.random() < 0.48) {
         const aiTeams = Object.values(teamsMap).filter(t => t.isAI && t.id !== auc.highestBidderId);
         if (aiTeams.length > 0) {
           const candidateAi = aiTeams[Math.floor(Math.random() * aiTeams.length)];
@@ -871,7 +875,7 @@ export default function App() {
                 'auction.currentBid': newBid,
                 'auction.highestBidderId': candidateAi.id,
                 'auction.highestBidderName': candidateAi.teamName,
-                'auction.endsAt': Date.now() + 8500,
+                'auction.endsAt': Date.now() + Math.round((roomData.settings.auctionSeconds || 15) * 0.6 * 1000),
                 'auction.bidHistory': [
                   { bidder: candidateAi.teamName, amount: newBid, time: Date.now() },
                   ...(auc.bidHistory || []).slice(0, 6)
@@ -922,7 +926,10 @@ export default function App() {
         season: 1,
         settings: {
           startingBudget: startingBudgetConfig,
+          seasonBudgetBoost: SEASON_BUDGET_BOOST,
           squadSize: squadSizeConfig,
+          auctionSeconds: auctionSecondsConfig,
+          maxManagers: maxManagersConfig,
           fillWithAI: aiFillConfig
         },
         teams: {
@@ -989,8 +996,9 @@ export default function App() {
         return;
       }
       const currentCount = Object.keys(data.teams || {}).length;
-      if (currentCount >= 8) {
-        setErrorMsg('Room is full (8/8 managers).');
+      const maxManagers = data.settings.maxManagers || 8;
+      if (currentCount >= maxManagers) {
+        setErrorMsg(`Room is full (${maxManagers}/${maxManagers} managers).`);
         setLoadingAction(false);
         return;
       }
@@ -1030,7 +1038,7 @@ export default function App() {
 
       if (roomData.settings.fillWithAI) {
         let aiIdx = 0;
-        while (currentCount < 4 && aiIdx < AI_CLUBS.length) {
+        while (currentCount < (roomData.settings.maxManagers || 4) && aiIdx < AI_CLUBS.length) {
           const aiT = AI_CLUBS[aiIdx++];
           const aiId = `ai_club_${aiIdx}`;
           updatedTeams[aiId] = {
@@ -1066,7 +1074,7 @@ export default function App() {
           currentBid: firstPlayer.basePrice,
           highestBidderId: null,
           highestBidderName: null,
-          endsAt: Date.now() + 15000,
+          endsAt: Date.now() + (roomData.settings.auctionSeconds || 15) * 1000,
           queue: orderedQueue.slice(1).map(p => p.id),
           bidHistory: []
         }
@@ -1103,7 +1111,7 @@ export default function App() {
       'auction.currentBid': bidAmount,
       'auction.highestBidderId': user.uid,
       'auction.highestBidderName': myTeam.teamName,
-      'auction.endsAt': Date.now() + 8500,
+      'auction.endsAt': Date.now() + Math.round((roomData.settings.auctionSeconds || 15) * 0.6 * 1000),
       'auction.bidHistory': [
         { bidder: myTeam.teamName, amount: bidAmount, time: Date.now() },
         ...(auc.bidHistory || []).slice(0, 6)
@@ -1184,7 +1192,7 @@ export default function App() {
           currentBid: nextP.basePrice,
           highestBidderId: null,
           highestBidderName: null,
-          endsAt: Date.now() + 14000,
+          endsAt: Date.now() + (latestRoomData.settings.auctionSeconds || 15) * 1000,
           queue: nextQueue,
           bidHistory: []
         }
@@ -1470,7 +1478,7 @@ export default function App() {
       });
 
       const updatedTeams = {};
-      const freshBudget = roomData.settings.startingBudget;
+      const freshBudget = roomData.settings.startingBudget + (roomData.settings.seasonBudgetBoost ?? SEASON_BUDGET_BOOST);
 
       Object.values(roomData.teams).forEach(team => {
         if (team.isAI) {
@@ -1528,7 +1536,8 @@ export default function App() {
       const pObj = playersMap[playerId];
       const costSoFar = selectedRetentions.reduce((s, id) => s + (playersMap[id]?.basePrice || 0), 0);
       const slotsRemaining = Math.max(0, roomData.settings.squadSize - (selectedRetentions.length + 1));
-      if (costSoFar + pObj.basePrice > roomData.settings.startingBudget - (slotsRemaining * 3)) {
+      const renewalBudget = roomData.settings.startingBudget + (roomData.settings.seasonBudgetBoost ?? SEASON_BUDGET_BOOST);
+      if (costSoFar + pObj.basePrice > renewalBudget - (slotsRemaining * 3)) {
         setErrorMsg('Insufficient budget left to fill remaining squad slots if you retain this player.');
         return;
       }
@@ -1552,7 +1561,7 @@ export default function App() {
     try {
       const updatedPlayers = { ...roomData.players };
       const updatedTeams = { ...roomData.teams };
-      const freshBudget = roomData.settings.startingBudget;
+      const freshBudget = roomData.settings.startingBudget + (roomData.settings.seasonBudgetBoost ?? SEASON_BUDGET_BOOST);
 
       Object.values(updatedPlayers).forEach(p => {
         updatedPlayers[p.id] = { ...p, status: 'AVAILABLE', ownerId: null, soldPrice: 0 };
@@ -1596,7 +1605,7 @@ export default function App() {
           currentBid: firstPlayer.basePrice,
           highestBidderId: null,
           highestBidderName: null,
-          endsAt: Date.now() + 15000,
+          endsAt: Date.now() + (roomData.settings.auctionSeconds || 15) * 1000,
           queue: orderedQueue.slice(1).map(p => p.id),
           bidHistory: []
         }
@@ -1701,51 +1710,64 @@ export default function App() {
                 <h3 className="text-lg font-bold text-white mb-1 flex items-center gap-2">
                   <Plus className="w-5 h-5 text-emerald-400" /> Create Multiplayer Room
                 </h3>
-                <p className="text-xs text-slate-400 mb-4">Play solo vs smart AI managers or invite up to 8 friends.</p>
+                <p className="text-xs text-slate-400 mb-4">Play solo vs smart AI managers or invite friends up to your club limit.</p>
 
                 <div className="space-y-4 mb-6">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-400 mb-1.5">Starting Transfer Budget</label>
-                    <div className="grid grid-cols-3 gap-2">
-                      {[120, 140, 180].map(val => (
-                        <button
-                          key={val}
-                          onClick={() => setStartingBudgetConfig(val)}
-                          className={`py-2 rounded-lg text-xs font-bold border transition ${
-                            startingBudgetConfig === val
-                              ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300'
-                              : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
-                          }`}
-                        >
-                          ${val}M
-                        </button>
-                      ))}
+                  <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
+                    <div className="flex items-center justify-between gap-3 mb-2">
+                      <div>
+                        <label htmlFor="round-budget" className="block text-xs font-bold text-slate-200">Starting Transfer Budget</label>
+                        <span className="text-[11px] text-slate-500">Set the purse for every club</span>
+                      </div>
+                      <div className="flex items-center rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5">
+                        <span className="text-sm font-bold text-emerald-300">$</span>
+                        <input id="round-budget" type="number" min="40" max="500" step="5" value={startingBudgetConfig}
+                          onChange={e => setStartingBudgetConfig(Math.min(500, Math.max(40, Number(e.target.value) || 40)))}
+                          className="w-16 bg-transparent py-1.5 text-right text-sm font-black text-emerald-300 outline-none" />
+                        <span className="ml-1 text-xs font-bold text-emerald-300">M</span>
+                      </div>
+                    </div>
+                    <input aria-label="Starting budget amount" type="range" min="40" max="500" step="5" value={startingBudgetConfig}
+                      onChange={e => setStartingBudgetConfig(Number(e.target.value))} className="w-full accent-emerald-400" />
+                    <div className="flex justify-between text-[10px] text-slate-600"><span>$40M</span><span>$500M</span></div>
+                    <div className="mt-2 flex gap-1.5">
+                      {[120, 140, 180].map(val => <button key={val} onClick={() => setStartingBudgetConfig(val)}
+                        className={`flex-1 rounded-md border py-1 text-[10px] font-bold transition ${startingBudgetConfig === val ? 'border-emerald-500/60 text-emerald-300' : 'border-slate-800 text-slate-500 hover:text-slate-300'}`}>${val}M</button>)}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="round-squad-size" className="mb-1.5 block text-xs font-semibold text-slate-400">Squad Size</label>
+                      <div className="flex items-center rounded-lg border border-slate-800 bg-slate-950 px-3">
+                        <input id="round-squad-size" type="number" min="11" max="25" value={squadSizeConfig}
+                          onChange={e => setSquadSizeConfig(Math.min(25, Math.max(11, Number(e.target.value) || 11)))}
+                          className="w-full bg-transparent py-2 text-sm font-bold text-white outline-none" />
+                        <span className="text-[10px] text-slate-500">players</span>
+                      </div>
+                    </div>
+                    <div>
+                      <label htmlFor="round-timer" className="mb-1.5 block text-xs font-semibold text-slate-400">Bid Timer</label>
+                      <select id="round-timer" value={auctionSecondsConfig} onChange={e => setAuctionSecondsConfig(Number(e.target.value))}
+                        className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2.5 text-sm font-bold text-white outline-none focus:border-emerald-500">
+                        {[10, 15, 20, 30].map(seconds => <option key={seconds} value={seconds}>{seconds} seconds</option>)}
+                      </select>
                     </div>
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-400 mb-1.5">Target Squad Size</label>
-                    <div className="grid grid-cols-3 gap-2">
-                      {[11, 12, 15].map(sz => (
-                        <button
-                          key={sz}
-                          onClick={() => setSquadSizeConfig(sz)}
-                          className={`py-2 rounded-lg text-xs font-bold border transition ${
-                            squadSizeConfig === sz
-                              ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300'
-                              : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
-                          }`}
-                        >
-                          {sz} Players
-                        </button>
-                      ))}
+                    <label htmlFor="round-managers" className="mb-1.5 block text-xs font-semibold text-slate-400">Maximum Clubs</label>
+                    <div className="flex items-center gap-3 rounded-lg border border-slate-800 bg-slate-950 px-3 py-2">
+                      <input id="round-managers" type="range" min="2" max="8" value={maxManagersConfig}
+                        onChange={e => setMaxManagersConfig(Number(e.target.value))} className="w-full accent-emerald-400" />
+                      <span className="min-w-16 text-right text-xs font-bold text-white">{maxManagersConfig} clubs</span>
                     </div>
                   </div>
 
                   <label className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800 cursor-pointer">
                     <div>
                       <span className="text-xs font-bold text-slate-200 block">Fill Empty Slots with AI Managers</span>
-                      <span className="text-[11px] text-slate-500">Auto-adds AI clubs so you can start immediately</span>
+                      <span className="text-[11px] text-slate-500">Auto-adds AI clubs to reach your club limit</span>
                     </div>
                     <input
                       type="checkbox"
@@ -1832,7 +1854,7 @@ export default function App() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             <div className="md:col-span-2 bg-[#0d1526] border border-slate-800 rounded-2xl p-6">
               <h2 className="text-base font-bold text-white flex items-center gap-2 mb-4">
-                <Users className="w-5 h-5 text-emerald-400" /> Managers in Lobby ({teamList.length}/8)
+                <Users className="w-5 h-5 text-emerald-400" /> Managers in Lobby ({teamList.length}/{roomData.settings.maxManagers || 8})
               </h2>
               <div className="space-y-3">
                 {teamList.map(t => (
@@ -1867,8 +1889,20 @@ export default function App() {
                   <span className="font-bold text-emerald-400">${roomData.settings.startingBudget}M</span>
                 </div>
                 <div className="flex justify-between py-2 border-b border-slate-800">
+                  <span className="text-slate-400">Annual Renewal Boost</span>
+                  <span className="font-bold text-emerald-300">+${roomData.settings.seasonBudgetBoost ?? SEASON_BUDGET_BOOST}M</span>
+                </div>
+                <div className="flex justify-between py-2 border-b border-slate-800">
                   <span className="text-slate-400">Squad Size</span>
                   <span className="font-bold text-white">{roomData.settings.squadSize} Players</span>
+                </div>
+                <div className="flex justify-between py-2 border-b border-slate-800">
+                  <span className="text-slate-400">Bid Timer</span>
+                  <span className="font-bold text-white">{roomData.settings.auctionSeconds || 15}s</span>
+                </div>
+                <div className="flex justify-between py-2 border-b border-slate-800">
+                  <span className="text-slate-400">Club Limit</span>
+                  <span className="font-bold text-white">{roomData.settings.maxManagers || 8} clubs</span>
                 </div>
                 <div className="flex justify-between py-2 border-b border-slate-800">
                   <span className="text-slate-400">Database</span>
@@ -1876,7 +1910,7 @@ export default function App() {
                 </div>
                 <div className="flex justify-between py-2">
                   <span className="text-slate-400">AI Auto-Fill</span>
-                  <span className="font-bold text-sky-400">{roomData.settings.fillWithAI ? 'Enabled (4+ Clubs)' : 'Off'}</span>
+                  <span className="font-bold text-sky-400">{roomData.settings.fillWithAI ? `Enabled (${roomData.settings.maxManagers || 4} clubs)` : 'Off'}</span>
                 </div>
               </div>
 
@@ -2696,6 +2730,9 @@ export default function App() {
               <p className="text-xs text-slate-400 mt-1">
                 Ages (+1 yr) and FC 27 attributes updated from last season's form. Unretained stars return to the Season {roomData.season} auction alongside 12 new wonderkids.
               </p>
+              <p className="mt-2 text-xs font-semibold text-emerald-300">
+                Season renewal boost: +${roomData.settings.seasonBudgetBoost ?? SEASON_BUDGET_BOOST}M for every club. Retained players still cost their updated base price.
+              </p>
             </div>
 
             {isHost && (
@@ -2719,7 +2756,7 @@ export default function App() {
                     Retained: <strong className="text-emerald-400">{selectedRetentions.length}/5</strong> •
                     Retention Cost: <strong className="text-amber-400">${selectedRetentions.reduce((s, id) => s + (playersMap[id]?.basePrice || 0), 0)}M</strong> •
                     Budget Left for Auction: <strong className="text-white">
-                      ${roomData.settings.startingBudget - selectedRetentions.reduce((s, id) => s + (playersMap[id]?.basePrice || 0), 0)}M
+                      ${roomData.settings.startingBudget + (roomData.settings.seasonBudgetBoost ?? SEASON_BUDGET_BOOST) - selectedRetentions.reduce((s, id) => s + (playersMap[id]?.basePrice || 0), 0)}M
                     </strong>
                   </p>
                 </div>
