@@ -82,7 +82,7 @@ if (!firebaseEnabled) {
 }
 
 // ============================================================================
-// EA SPORTS FC™ 27 TOP 100 MEN'S FOOTBALLERS DATABASE (PAC, SHO, PAS, DRI, DEF, PHY)
+// EA SPORTS FC™ 27 ratings sourced from the public player ratings dataset.
 // ============================================================================
 const FC27_TOP_100 = [
   // MARQUEE TIER 1 (89 - 91 OVR)
@@ -192,6 +192,13 @@ const FC27_TOP_100 = [
   { id: 'fc98', name: 'Unai Simón', pos: 'GK', age: 29, ovr: 84, pac: 84, sho: 82, pas: 79, dri: 85, def: 48, phy: 83, basePrice: 17 },
   { id: 'fc99', name: 'Lucas Chevalier', pos: 'GK', age: 24, ovr: 84, pac: 85, sho: 81, pas: 77, dri: 85, def: 47, phy: 82, basePrice: 18 },
   { id: 'fc100', name: 'Guglielmo Vicario', pos: 'GK', age: 29, ovr: 83, pac: 85, sho: 80, pas: 75, dri: 85, def: 46, phy: 81, basePrice: 15 }
+];
+const LEAGUE_OPTIONS = [
+  { id: 'Premier League', name: 'Premier League', count: 612, flag: '🏴' },
+  { id: 'LALIGA EA SPORTS', name: 'LaLiga', count: 548, flag: '🇪🇸' },
+  { id: 'Bundesliga', name: 'Bundesliga', count: 548, flag: '🇩🇪' },
+  { id: 'Serie A Enilive', name: 'Serie A', count: 578, flag: '🇮🇹' },
+  { id: "Ligue 1 McDonald's", name: 'Ligue 1', count: 500, flag: '🇫🇷' }
 ];
 
 const FORMATIONS = {
@@ -341,13 +348,58 @@ function autoPickStartingXI(rosterIds, playersMap, formationKey = '4-3-3') {
   return xi.filter(Boolean);
 }
 
+function recommendFormation(rosterIds, playersMap) {
+  const roster = (rosterIds || []).map(id => playersMap[id]).filter(Boolean);
+  if (!roster.length) return '4-3-3';
+  return Object.entries(FORMATIONS).map(([key, formation]) => {
+    const remaining = [...roster];
+    const score = formation.slots.reduce((total, slot) => {
+      const exact = remaining.filter(p => p.pos === slot.req).sort((a, b) => b.ovr - a.ovr)[0];
+      if (exact) {
+        remaining.splice(remaining.indexOf(exact), 1);
+        return total + exact.ovr + 5;
+      }
+      const fallback = remaining.filter(p => slot.req === 'GK' ? p.pos === 'GK' : p.pos !== 'GK').sort((a, b) => b.ovr - a.ovr)[0];
+      if (!fallback) return total - 45;
+      remaining.splice(remaining.indexOf(fallback), 1);
+      return total + fallback.ovr - (fallback.pos === 'GK' ? 38 : 12);
+    }, 0);
+    return { key, score };
+  }).sort((a, b) => b.score - a.score)[0].key;
+}
+
+function getAiPositionTargets(squadSize) {
+  const size = Math.max(11, Number(squadSize) || 11);
+  const gk = Math.max(1, Math.round(size * 0.1));
+  const remaining = size - gk;
+  const def = Math.round(remaining * 0.38);
+  const mid = Math.round(remaining * 0.34);
+  return { GK: gk, DEF: def, MID: mid, FWD: remaining - def - mid };
+}
+
 // Marquee-Tiered Queue Builder (All 89-91 OVR stars come first in Round 1!)
 function buildMarqueeAuctionQueue(playersList) {
-  const tier1 = playersList.filter(p => p.ovr >= 89).sort(() => Math.random() - 0.5);
-  const tier2 = playersList.filter(p => p.ovr >= 87 && p.ovr <= 88).sort(() => Math.random() - 0.5);
-  const tier3 = playersList.filter(p => p.ovr >= 85 && p.ovr <= 86).sort(() => Math.random() - 0.5);
-  const tier4 = playersList.filter(p => p.ovr <= 84).sort(() => Math.random() - 0.5);
-  return [...tier1, ...tier2, ...tier3, ...tier4];
+  const shuffle = items => {
+    const result = [...items];
+    for (let i = result.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [result[i], result[j]] = [result[j], result[i]];
+    }
+    return result;
+  };
+  const bands = [
+    shuffle(playersList.filter(p => p.ovr >= 89)),
+    shuffle(playersList.filter(p => p.ovr >= 86 && p.ovr < 89)),
+    shuffle(playersList.filter(p => p.ovr >= 82 && p.ovr < 86)),
+    shuffle(playersList.filter(p => p.ovr < 82))
+  ];
+  const queue = [];
+  let cursor = 0;
+  while (bands.some(band => band.length)) {
+    const order = cursor++ % 4 === 0 ? [0, 1, 2, 3, 0] : [0, 1, 2, 3];
+    order.forEach(index => { if (bands[index].length) queue.push(bands[index].shift()); });
+  }
+  return queue;
 }
 
 function generateWonderkids(seasonNum, existingCount) {
@@ -392,8 +444,8 @@ function computeAiMaxBid(team, player, squadSizeTarget, allPlayersMap) {
   const posCounts = { GK: 0, DEF: 0, MID: 0, FWD: 0 };
   roster.forEach(p => { posCounts[p.pos] = (posCounts[p.pos] || 0) + 1; });
 
-  const minPosTargets = { GK: 1, DEF: 4, MID: 3, FWD: 3 };
-  const maxPosTargets = { GK: 2, DEF: 5, MID: 5, FWD: 4 };
+  const minPosTargets = getAiPositionTargets(squadSizeTarget);
+  const maxPosTargets = Object.fromEntries(Object.entries(minPosTargets).map(([pos, count]) => [pos, count + Math.max(1, Math.floor(squadSizeTarget * 0.12))]));
 
   if (posCounts[player.pos] >= maxPosTargets[player.pos] && spotsLeft <= 3) return 0;
 
@@ -696,6 +748,8 @@ export default function App() {
   const [auctionSecondsConfig, setAuctionSecondsConfig] = useState(15);
   const [maxManagersConfig, setMaxManagersConfig] = useState(8);
   const [aiFillConfig, setAiFillConfig] = useState(true);
+  const [playerPoolMode, setPlayerPoolMode] = useState('all-leagues');
+  const [selectedLeague, setSelectedLeague] = useState('Premier League');
 
   // Room & Live Match Playback State
   const [roomCode, setRoomCode] = useState(null);
@@ -861,9 +915,18 @@ export default function App() {
       if (timeRemaining < aiBidWindow && timeRemaining > 1500 && Math.random() < 0.48) {
         const aiTeams = Object.values(teamsMap).filter(t => t.isAI && t.id !== auc.highestBidderId);
         if (aiTeams.length > 0) {
-          const candidateAi = aiTeams[Math.floor(Math.random() * aiTeams.length)];
-          const maxAiWilling = computeAiMaxBid(candidateAi, currentP, roomData.settings.squadSize, playersMap);
           const nextMinBid = auc.highestBidderId ? auc.currentBid + 1 : currentP.basePrice;
+          const targets = getAiPositionTargets(roomData.settings.squadSize);
+          const candidateAi = aiTeams.map(team => {
+            const counts = { GK: 0, DEF: 0, MID: 0, FWD: 0 };
+            (team.roster || []).forEach(id => { const p = playersMap[id]; if (p) counts[p.pos] = (counts[p.pos] || 0) + 1; });
+            const maxBid = computeAiMaxBid(team, currentP, roomData.settings.squadSize, playersMap);
+            const need = Math.max(0, (targets[currentP.pos] - counts[currentP.pos]) / Math.max(1, targets[currentP.pos]));
+            const strength = (team.roster || []).reduce((sum, id) => sum + (playersMap[id]?.ovr || 0), 0) / Math.max(1, team.roster.length);
+            return { team, maxBid, score: need * 100 + strength * 0.15 + (maxBid >= nextMinBid ? 20 : 0) };
+          }).filter(candidate => candidate.maxBid >= nextMinBid).sort((a, b) => b.score - a.score)[0]?.team;
+          if (!candidateAi) return;
+          const maxAiWilling = computeAiMaxBid(candidateAi, currentP, roomData.settings.squadSize, playersMap);
 
           if (maxAiWilling >= nextMinBid) {
             hostLoopLock.current = true;
@@ -904,9 +967,16 @@ export default function App() {
     setLoadingAction(true);
     setErrorMsg('');
     try {
+      const dataResponse = await fetch(`${import.meta.env.BASE_URL}fc27-current-men.json?v=20261204`);
+      if (!dataResponse.ok) throw new Error('Player ratings could not be loaded. Please refresh and try again.');
+      const sourcePool = await dataResponse.json();
+      const availablePool = playerPoolMode === 'all-leagues'
+        ? sourcePool.sort((a, b) => b.ovr - a.ovr).slice(0, 800)
+        : sourcePool.filter(p => p.league === selectedLeague);
+      if (availablePool.length < 200) throw new Error('That mode needs at least 200 available players. Choose a different pool.');
       const code = generateRoomCode();
       const initialPlayersObj = {};
-      FC27_TOP_100.forEach(p => {
+      availablePool.forEach(p => {
         initialPlayersObj[p.id] = {
           ...p,
           apps: 0,
@@ -927,6 +997,9 @@ export default function App() {
         settings: {
           startingBudget: startingBudgetConfig,
           seasonBudgetBoost: SEASON_BUDGET_BOOST,
+          playerPoolMode,
+          selectedLeague: playerPoolMode === 'all-leagues' ? null : selectedLeague,
+          playerPoolCount: availablePool.length,
           squadSize: squadSizeConfig,
           auctionSeconds: auctionSecondsConfig,
           maxManagers: maxManagersConfig,
@@ -961,7 +1034,7 @@ export default function App() {
     } catch (err) {
       console.error(err);
       const reason = err?.code || err?.message || 'Unknown Firebase error';
-      setErrorMsg(`Failed to create room (${reason}). Check Firestore rules and Firebase Authentication settings.`);
+      setErrorMsg(reason.includes('Player ratings') || reason.includes('needs at least') ? reason : `Failed to create room (${reason}). Check Firestore rules and Firebase Authentication settings.`);
     } finally {
       setLoadingAction(false);
     }
@@ -1124,7 +1197,7 @@ export default function App() {
   const transitionToTacticsPhase = async (updatedTeams, updatedPlayers) => {
     const finalizedTeams = { ...updatedTeams };
     Object.values(finalizedTeams).forEach(t => {
-      const fKey = t.formation || '4-3-3';
+      const fKey = recommendFormation(t.roster, updatedPlayers);
       finalizedTeams[t.id] = {
         ...t,
         formation: fKey,
@@ -1213,8 +1286,7 @@ export default function App() {
         .filter(p => p.status === 'AVAILABLE')
         .sort((a, b) => b.ovr - a.ovr);
 
-      const posOrder = ['GK', 'DEF', 'MID', 'FWD'];
-      const minPos = { GK: 1, DEF: 4, MID: 3, FWD: 3 };
+      const minPos = getAiPositionTargets(squadTarget);
 
       let progress = true;
       while (progress && pool.length > 0) {
@@ -1231,17 +1303,18 @@ export default function App() {
             const pl = updatedPlayers[pid];
             if (pl) counts[pl.pos]++;
           });
-          const neededPos = posOrder.find(pos => counts[pos] < minPos[pos]);
-
-          let pickIdx = neededPos
-            ? pool.findIndex(p => p.pos === neededPos && p.basePrice <= maxSpend)
-            : -1;
-          if (pickIdx === -1) pickIdx = pool.findIndex(p => p.basePrice <= maxSpend);
-          if (pickIdx === -1) pickIdx = pool.length - 1;
-
-          if (pickIdx !== -1) {
+          const affordable = pool.filter(p => p.basePrice <= maxSpend);
+          if (!affordable.length) continue;
+          const neededPositions = Object.keys(minPos).filter(pos => counts[pos] < minPos[pos]);
+          const neededPos = neededPositions.sort((a, b) => (counts[a] / minPos[a]) - (counts[b] / minPos[b]))[0];
+          const positionalTargets = neededPos ? affordable.filter(p => p.pos === neededPos) : [];
+          const candidatePool = positionalTargets.length ? positionalTargets : affordable.filter(p => !minPos[p.pos] || counts[p.pos] < minPos[p.pos] + 1);
+          if (!candidatePool.length) continue;
+          const bestPick = candidatePool.sort((a, b) => b.ovr - a.ovr)[0];
+          const pickIdx = pool.findIndex(p => p.id === bestPick.id);
+          if (pickIdx >= 0) {
             const chosen = pool.splice(pickIdx, 1)[0];
-            const finalPrice = Math.max(2, Math.min(maxSpend, chosen.basePrice));
+            const finalPrice = Math.min(maxSpend, chosen.basePrice);
             team.budget = Math.max(0, team.budget - finalPrice);
             team.roster.push(chosen.id);
             updatedPlayers[chosen.id] = {
@@ -1623,7 +1696,7 @@ export default function App() {
       <div className="min-h-screen bg-[#070b14] text-slate-100 flex items-center justify-center">
         <div className="flex flex-col items-center gap-3">
           <div className="w-10 h-10 border-4 border-emerald-400 border-t-transparent rounded-full animate-spin" />
-          <p className="text-slate-400 text-sm font-semibold tracking-wide">Loading EA FC 27 Broadcast Engine...</p>
+          <p className="text-slate-400 text-sm font-semibold tracking-wide">Preparing your matchday...</p>
         </div>
       </div>
     );
@@ -1645,11 +1718,11 @@ export default function App() {
               </div>
               <div>
                 <h1 className="text-xl font-black tracking-tight text-white">PITCHSIDE <span className="text-emerald-400">PRO</span></h1>
-                <p className="text-xs text-slate-400">EA FC 27 Top 100 Auction & Dynasty League</p>
+                <p className="text-xs text-slate-400">Football Auction & Dynasty League</p>
               </div>
             </div>
             <span className="text-xs font-bold px-3 py-1.5 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/30">
-              FC 27 RATINGS EDITION
+              LIVE AUCTION EDITION
             </span>
           </div>
         </header>
@@ -1657,13 +1730,13 @@ export default function App() {
         <main className="relative z-10 max-w-5xl mx-auto w-full px-4 py-8">
           <div className="text-center max-w-2xl mx-auto mb-8">
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 mb-3">
-              <Sparkles className="w-3.5 h-3.5" /> 100 Authentic EA FC 27 Superstars • Live Match Center
+              <Sparkles className="w-3.5 h-3.5" /> Build a squad. Shape a dynasty. Own matchday.
             </span>
             <h2 className="text-3xl sm:text-5xl font-black tracking-tight text-white mb-3">
-              Draft, Set Tactics & <span className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 to-amber-300">Conquer the League</span>
+              Every bid writes <span className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 to-amber-300">your story.</span>
             </h2>
             <p className="text-slate-400 text-sm">
-              Compete in live marquee auctions for Mbappé, Haaland, Yamal, Rodri & Bellingham. Pick your Starting XI, watch fast-paced 90-minute matchdays unfold, and retain 5 stars per season.
+              Scout the market, outbid your rivals, then lead your club from the first signing to the final whistle. Every season brings new pressure, new stars, and a legacy to defend.
             </p>
           </div>
 
@@ -1674,10 +1747,27 @@ export default function App() {
             </div>
           )}
 
+          {/* Player pool comes before club identity so every manager enters the same chosen mode. */}
+          <section className="max-w-5xl mx-auto mb-6 rounded-2xl border border-slate-800 bg-[#0d1526] p-5 sm:p-6 shadow-xl">
+            <div className="mb-4 flex items-center gap-2 text-emerald-400">
+              <Trophy className="h-4 w-4" />
+              <h3 className="text-xs font-black uppercase tracking-wider">Step 1: Choose your player pool</h3>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <button type="button" onClick={() => setPlayerPoolMode('all-leagues')} className={`rounded-xl border p-4 text-left transition-all hover:-translate-y-0.5 ${playerPoolMode === 'all-leagues' ? 'border-emerald-400 bg-emerald-500/10 shadow-lg shadow-emerald-950/30' : 'border-slate-800 bg-slate-950/70 hover:border-slate-600'}`}>
+                <span className="mb-2 block text-2xl">🌍</span><strong className="block text-sm text-white">World Draft</strong><span className="mt-1 block text-xs text-slate-400">Top 800 stars across the five major leagues</span>
+              </button>
+              {LEAGUE_OPTIONS.map(league => <button type="button" key={league.id} onClick={() => { setSelectedLeague(league.id); setPlayerPoolMode('league'); }} className={`rounded-xl border p-4 text-left transition-all hover:-translate-y-0.5 ${playerPoolMode === 'league' && selectedLeague === league.id ? 'border-emerald-400 bg-emerald-500/10 shadow-lg shadow-emerald-950/30' : 'border-slate-800 bg-slate-950/70 hover:border-slate-600'}`}>
+                <span className="mb-2 block text-2xl">{league.flag}</span><strong className="block text-sm text-white">{league.name}</strong><span className="mt-1 block text-xs text-slate-400">Current season · {league.count} rated players</span>
+              </button>)}
+            </div>
+            <p className="mt-3 text-[11px] text-slate-500">Each pool has 500 or more players and uses EA FC 27 ratings. The league is set for the whole room.</p>
+          </section>
+
           {/* Manager Profile */}
           <div className="max-w-3xl mx-auto bg-[#0d1526] border border-slate-800 rounded-2xl p-5 mb-6 shadow-xl">
             <h3 className="text-xs font-black uppercase tracking-wider text-emerald-400 mb-3.5 flex items-center gap-2">
-              <Shield className="w-4 h-4" /> Step 1: Manager & Club Identity
+              <Shield className="w-4 h-4" /> Step 2: Manager & Club Identity
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
@@ -1801,7 +1891,7 @@ export default function App() {
                   <input
                     type="text"
                     maxLength={6}
-                    placeholder="e.g., FC27GO"
+                    placeholder="e.g., CLUB27"
                     value={joinCodeInput}
                     onChange={e => setJoinCodeInput(e.target.value.toUpperCase())}
                     className="w-full px-4 py-3.5 rounded-xl bg-slate-950 border border-slate-800 text-center text-2xl font-mono font-black tracking-[0.35em] text-sky-400 placeholder-slate-700 focus:outline-none focus:border-sky-500 uppercase"
@@ -1811,7 +1901,7 @@ export default function App() {
                 <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800/80 space-y-2 text-xs text-slate-400">
                   <p className="font-bold text-slate-200">Season Loop Highlights:</p>
                   <ul className="space-y-1 list-disc list-inside text-[11px]">
-                    <li>Marquee-ordered auction with all FC 27 Top 100 stars.</li>
+                    <li>Shuffled live auction from a pool of 200+ rated players.</li>
                     <li>Interactive 4-3-3, 4-4-2, 4-2-3-1 & 3-5-2 Starting XI builder.</li>
                     <li>Live 90-minute broadcast matchdays with 1x/2x/4x speed.</li>
                   </ul>
@@ -1906,7 +1996,7 @@ export default function App() {
                 </div>
                 <div className="flex justify-between py-2 border-b border-slate-800">
                   <span className="text-slate-400">Database</span>
-                  <span className="font-bold text-amber-400">EA FC 27 Top 100</span>
+                  <span className="font-bold text-amber-400">{roomData.settings.playerPoolMode === 'all-leagues' ? 'World Draft' : roomData.settings.selectedLeague?.replace(' EA SPORTS', '') || 'League Draft'}</span>
                 </div>
                 <div className="flex justify-between py-2">
                   <span className="text-slate-400">AI Auto-Fill</span>
@@ -1973,7 +2063,7 @@ export default function App() {
                 </span>
               </div>
               <p className="text-[11px] text-slate-400">
-                Stage: <strong className="text-slate-200">{roomData.status}</strong> • EA FC 27 Top 100
+                Stage: <strong className="text-slate-200">{roomData.status}</strong> • {roomData.settings.playerPoolMode === 'all-leagues' ? 'World Draft' : roomData.settings.selectedLeague?.replace(' EA SPORTS', '') || 'League Draft'} · {roomData.settings.playerPoolCount || Object.keys(roomData.players || {}).length} players
               </p>
             </div>
           </div>
@@ -2056,7 +2146,7 @@ export default function App() {
               activeTab === 'stats' ? 'border-emerald-400 text-emerald-400' : 'border-transparent text-slate-400 hover:text-slate-200'
             }`}
           >
-            <BarChart3 className="w-3.5 h-3.5" /> Player Stats & FC 27 Pool
+            <BarChart3 className="w-3.5 h-3.5" /> Player Stats & Ratings
           </button>
         </div>
       </header>
@@ -2295,6 +2385,8 @@ export default function App() {
         const startingXI = myTeam.startingXI || [];
         const starters = new Set(startingXI);
         const bench = (myTeam.roster || []).filter(id => !starters.has(id)).map(id => playersMap[id]).filter(Boolean);
+        const rosterPlayers = (myTeam.roster || []).map(id => playersMap[id]).filter(Boolean);
+        const suggestedFormation = recommendFormation(myTeam.roster, playersMap);
         const selectedPlayer = selectedSlotIdx === null ? null : playersMap[startingXI[selectedSlotIdx]];
         const teamConfirmed = !!myTeam.tacticsConfirmed;
         const allConfirmed = Object.values(teamsMap).every(team => team.isAI || team.tacticsConfirmed);
@@ -2308,7 +2400,7 @@ export default function App() {
                 <div>
                   <div className="flex items-center gap-2 text-emerald-300 text-xs font-black uppercase tracking-[.18em]"><Sparkles className="w-4 h-4"/> Matchday prep</div>
                   <h1 className="text-2xl sm:text-3xl font-black text-white mt-2">Build your Starting XI</h1>
-                  <p className="text-sm text-slate-400 mt-1">Choose a shape, tap a position, then pick a player from your squad.</p>
+                  <p className="text-sm text-slate-400 mt-1">Recommended shape: {suggestedFormation}. Tap a position to select a player or swap in a starter.</p>
                 </div>
                 <div className="flex gap-2">
                   <div className="rounded-xl border border-slate-700 bg-slate-950/70 px-4 py-2 text-center"><span className="block text-[10px] uppercase tracking-wider text-slate-500">Squad rating</span><strong className="text-lg text-amber-300">{averageRating}</strong></div>
@@ -2317,6 +2409,7 @@ export default function App() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2 mb-4">
+                <button type="button" onClick={() => handleChangeFormation(suggestedFormation)} disabled={roomData.status !== 'TACTICS'} className="mr-auto rounded-xl border border-amber-400/40 bg-amber-400/10 px-3.5 py-2 text-xs font-extrabold text-amber-200 transition hover:bg-amber-400/20 disabled:opacity-60">Suggested fit: {suggestedFormation}</button>
                 {Object.entries(FORMATIONS).map(([key, option]) => (
                   <button key={key} onClick={() => handleChangeFormation(key)} disabled={roomData.status !== 'TACTICS'}
                     className={`px-3.5 py-2 rounded-xl border text-xs font-extrabold transition-all duration-200 ${formationKey === key ? 'bg-emerald-400 text-slate-950 border-emerald-300 shadow-lg shadow-emerald-500/20' : 'bg-slate-950/70 text-slate-300 border-slate-700 hover:border-emerald-500/60 hover:text-white'} disabled:opacity-60`}>
@@ -2346,15 +2439,15 @@ export default function App() {
                   <div className="flex items-center justify-between gap-2 mb-3"><h2 className="font-black text-white">{selectedSlotIdx === null ? 'Your squad' : `Choose for ${formation.slots[selectedSlotIdx]?.label}`}</h2>{selectedSlotIdx !== null && <button onClick={() => setSelectedSlotIdx(null)} className="text-xs text-slate-400 hover:text-white">Cancel</button>}</div>
                   {selectedSlotIdx !== null && selectedPlayer && <button onClick={() => handleAssignPlayerToSlot(selectedPlayer.id)} className="w-full mb-2 flex items-center justify-between rounded-xl border border-emerald-400/30 bg-emerald-500/10 p-3 text-left hover:bg-emerald-500/20 transition"><span className="text-xs text-emerald-200">Keep current player</span><strong className="text-white text-xs">{selectedPlayer.name}</strong></button>}
                   <div className="space-y-2 max-h-[440px] overflow-y-auto pr-1">
-                    {(selectedSlotIdx === null ? xiPlayers : bench).map((player, idx) => (
+                    {(selectedSlotIdx === null ? xiPlayers : rosterPlayers).filter(player => selectedSlotIdx === null || player.id !== startingXI[selectedSlotIdx]).map((player, idx) => (
                       <button key={player.id} onClick={() => selectedSlotIdx !== null && handleAssignPlayerToSlot(player.id)} disabled={selectedSlotIdx === null || roomData.status !== 'TACTICS'}
                         style={{ animationDelay: `${idx * 25}ms` }} className="w-full player-enter flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/80 p-2.5 text-left transition-all hover:-translate-y-0.5 hover:border-emerald-500/50 hover:bg-slate-800 disabled:cursor-default disabled:hover:translate-y-0">
                         <span className={`w-10 h-10 rounded-lg flex items-center justify-center font-black text-sm shrink-0 ${getOvrBadgeStyle(player.ovr)}`}>{player.ovr}</span>
                         <span className="min-w-0 flex-1"><strong className="block truncate text-xs text-white">{player.name}</strong><span className="text-[10px] text-slate-400">{player.pos} · Age {player.age}</span></span>
-                        {selectedSlotIdx !== null && <span className="text-[10px] font-bold text-emerald-300">Select</span>}
+                        {selectedSlotIdx !== null && <span className="text-[10px] font-bold text-emerald-300">{starters.has(player.id) ? 'Swap' : 'Select'}</span>}
                       </button>
                     ))}
-                    {selectedSlotIdx !== null && bench.length === 0 && <p className="rounded-xl border border-dashed border-slate-700 p-4 text-xs text-slate-400">Every player is already in the XI. Select a starter above to swap positions.</p>}
+                    {selectedSlotIdx !== null && rosterPlayers.length <= 1 && <p className="rounded-xl border border-dashed border-slate-700 p-4 text-xs text-slate-400">Add another player to your squad to make a swap.</p>}
                   </div>
                   <div className="mt-4 border-t border-slate-800 pt-4 flex flex-wrap items-center justify-between gap-3">
                     <span className={`text-xs font-bold flex items-center gap-1.5 ${teamConfirmed ? 'text-emerald-300' : 'text-amber-300'}`}><CheckCircle className="w-4 h-4"/>{teamConfirmed ? 'Lineup confirmed' : 'Lineup needs confirmation'}</span>
@@ -2728,7 +2821,7 @@ export default function App() {
               </span>
               <h2 className="text-2xl font-black text-white mt-0.5">Retain Up to 5 Players</h2>
               <p className="text-xs text-slate-400 mt-1">
-                Ages (+1 yr) and FC 27 attributes updated from last season's form. Unretained stars return to the Season {roomData.season} auction alongside 12 new wonderkids.
+                Ages (+1 yr) and player attributes update from last season's form. Unretained stars return to the Season {roomData.season} auction alongside 12 new wonderkids.
               </p>
               <p className="mt-2 text-xs font-semibold text-emerald-300">
                 Season renewal boost: +${roomData.settings.seasonBudgetBoost ?? SEASON_BUDGET_BOOST}M for every club. Retained players still cost their updated base price.
@@ -2836,7 +2929,7 @@ export default function App() {
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
               <h2 className="text-xl font-black text-white flex items-center gap-2">
-                <Award className="w-5 h-5 text-amber-400" /> Player Stats & EA FC 27 Top 100 Database
+                <Award className="w-5 h-5 text-amber-400" /> Player Stats & Club Database
               </h2>
               <p className="text-xs text-slate-400">Live season goals, assists, clean sheets, form ratings, and persistent career totals.</p>
             </div>
@@ -2858,7 +2951,7 @@ export default function App() {
                   statsViewMode === 'CAREER' || !league ? 'bg-emerald-500 text-slate-950' : 'text-slate-400 hover:text-white'
                 }`}
               >
-                Career & FC 27 Attributes
+                Career & Player Ratings
               </button>
             </div>
           </div>
@@ -2919,7 +3012,7 @@ export default function App() {
                   <Search className="w-4 h-4 text-slate-400" />
                   <input
                     type="text"
-                    placeholder="Search FC 27 player..."
+                    placeholder="Search player..."
                     value={poolSearch}
                     onChange={e => setPoolSearch(e.target.value)}
                     className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-emerald-500"
