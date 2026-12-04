@@ -1,7 +1,7 @@
 {
-  "name": "PITCHSIDE PRO \u2014 FC 27 Dynasty League",
+  "name": "PITCHSIDE PRO \u2014 Football Dynasty League",
   "short_name": "PITCHSIDE PRO",
-  "description": "FC 27 auction, tactics and dynasty league game.",
+  "description": "Live football auctions, tactics and dynasty league game.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -9,3 +9,4 @@
   "theme_color": "#070b14",
   "orientation": "any"
 }
+
