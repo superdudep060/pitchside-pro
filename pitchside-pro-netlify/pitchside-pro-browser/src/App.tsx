@@ -194,11 +194,11 @@ const FC27_TOP_100 = [
   { id: 'fc100', name: 'Guglielmo Vicario', pos: 'GK', age: 29, ovr: 83, pac: 85, sho: 80, pas: 75, dri: 85, def: 46, phy: 81, basePrice: 15 }
 ];
 const LEAGUE_OPTIONS = [
-  { id: 'Premier League', name: 'Premier League', count: 612, flag: '🏴' },
-  { id: 'LALIGA EA SPORTS', name: 'LaLiga', count: 548, flag: '🇪🇸' },
-  { id: 'Bundesliga', name: 'Bundesliga', count: 548, flag: '🇩🇪' },
-  { id: 'Serie A Enilive', name: 'Serie A', count: 578, flag: '🇮🇹' },
-  { id: "Ligue 1 McDonald's", name: 'Ligue 1', count: 500, flag: '🇫🇷' }
+  { id: 'Premier League', name: 'Premier League', count: 100, flag: '🏴' },
+  { id: 'LALIGA EA SPORTS', name: 'LaLiga', count: 100, flag: '🇪🇸' },
+  { id: 'Bundesliga', name: 'Bundesliga', count: 100, flag: '🇩🇪' },
+  { id: 'Serie A Enilive', name: 'Serie A', count: 100, flag: '🇮🇹' },
+  { id: "Ligue 1 McDonald's", name: 'Ligue 1', count: 100, flag: '🇫🇷' }
 ];
 
 const FORMATIONS = {
@@ -316,6 +316,20 @@ function calculateMarketValue(ovr, age) {
   else if (age >= 34) base = Math.round(base * 0.65);
   else if (age >= 31) base = Math.round(base * 0.82);
   return Math.max(4, Math.min(50, base));
+}
+
+function getAuctionOpeningPrice(player) {
+  return Math.max(1, Math.round((player?.basePrice || 4) * 0.25));
+}
+
+function getStreamlinedAuctionPool(players) {
+  const ranked = [...players].sort((a, b) => b.ovr - a.ovr || a.name.localeCompare(b.name));
+  return [
+    ...ranked.filter(p => p.pos === 'FWD').slice(0, 30),
+    ...ranked.filter(p => p.pos === 'MID').slice(0, 30),
+    ...ranked.filter(p => p.pos === 'DEF').slice(0, 30),
+    ...ranked.filter(p => p.pos === 'GK').slice(0, 10)
+  ];
 }
 
 // Auto-pick optimal 11 players for a given formation from a team's roster
@@ -459,7 +473,7 @@ function computeAiMaxBid(team, player, squadSizeTarget, allPlayersMap) {
 // ============================================================================
 // ATTRIBUTE-DRIVEN MATCHDAY SCHEDULE & LIVE SIMULATION GENERATOR
 // ============================================================================
-function generateDoubleRoundRobinSchedule(teams) {
+function generateDoubleRoundRobinSchedule(teams, format = 'DOUBLE_ROUND_ROBIN') {
   const teamIds = Object.keys(teams);
   const list = [...teamIds];
   if (list.length % 2 !== 0) list.push('BYE');
@@ -484,6 +498,8 @@ function generateDoubleRoundRobinSchedule(teams) {
     list.splice(1, 0, list.pop());
   }
 
+  if (format === 'SINGLE_ROUND_ROBIN' || format === 'ROUND_ROBIN_THEN_KNOCKOUT') return matchdays;
+
   // Second Half (Away Reverse)
   const firstHalfCount = matchdays.length;
   for (let r = 0; r < firstHalfCount; r++) {
@@ -494,6 +510,14 @@ function generateDoubleRoundRobinSchedule(teams) {
   }
 
   return matchdays;
+}
+
+function generateKnockoutMatchday(teamIds, matchday) {
+  const shuffled = [...teamIds].sort(() => Math.random() - 0.5);
+  const byeIds = shuffled.length % 2 ? [shuffled.shift()] : [];
+  const fixtures = [];
+  for (let i = 0; i < shuffled.length; i += 2) fixtures.push({ homeId: shuffled[i], awayId: shuffled[i + 1] });
+  return { matchday, fixtures, byeIds, stage: 'KNOCKOUT' };
 }
 
 // Pre-computes minute-by-minute events for a single matchday using PAC, SHO, PAS, DRI, DEF, PHY
@@ -690,16 +714,18 @@ function progressPlayersForNextSeason(playersMap, lastSeasonStats) {
 
     let ovrDelta = 0;
     if (newAge <= 23) {
-      if (form >= 7.6) ovrDelta = 3;
-      else if (form >= 7.0) ovrDelta = 2;
-      else ovrDelta = 1;
+      if (form >= 8.0) ovrDelta = 4;
+      else if (form >= 7.5) ovrDelta = 3;
+      else if (form >= 6.8) ovrDelta = 2;
+      else ovrDelta = 0;
     } else if (newAge <= 29) {
-      if (form >= 7.8) ovrDelta = 2;
-      else if (form >= 7.2) ovrDelta = 1;
-      else if (form < 6.4) ovrDelta = -1;
+      if (form >= 8.0) ovrDelta = 3;
+      else if (form >= 7.4) ovrDelta = 2;
+      else if (form >= 6.8) ovrDelta = 1;
+      else if (form < 6.2) ovrDelta = -2;
     } else if (newAge <= 33) {
-      if (form >= 7.7) ovrDelta = 1;
-      else if (form >= 7.0) ovrDelta = 0;
+      if (form >= 8.0) ovrDelta = 2;
+      else if (form >= 7.3) ovrDelta = 1;
       else ovrDelta = -1;
     } else {
       if (form >= 7.7) ovrDelta = -1;
@@ -743,11 +769,13 @@ export default function App() {
   const [managerName, setManagerName] = useState('');
   const [teamName, setTeamName] = useState('');
   const [joinCodeInput, setJoinCodeInput] = useState('');
-  const [startingBudgetConfig, setStartingBudgetConfig] = useState(140);
+  const [startingBudgetConfig, setStartingBudgetConfig] = useState(250);
   const [squadSizeConfig, setSquadSizeConfig] = useState(12);
   const [auctionSecondsConfig, setAuctionSecondsConfig] = useState(15);
+  const [tournamentFormatConfig, setTournamentFormatConfig] = useState('DOUBLE_ROUND_ROBIN');
   const [maxManagersConfig, setMaxManagersConfig] = useState(8);
   const [aiFillConfig, setAiFillConfig] = useState(true);
+  const [hostModeConfig, setHostModeConfig] = useState('player');
   const [playerPoolMode, setPlayerPoolMode] = useState('all-leagues');
   const [selectedLeague, setSelectedLeague] = useState('Premier League');
 
@@ -761,6 +789,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('auction');
   const [customBidInput, setCustomBidInput] = useState('');
   const [selectedSlotIdx, setSelectedSlotIdx] = useState(null);
+  const [flippedPlayerId, setFlippedPlayerId] = useState(null);
   const [selectedRetentions, setSelectedRetentions] = useState([]);
   const [poolSearch, setPoolSearch] = useState('');
   const [poolPosFilter, setPoolPosFilter] = useState('ALL');
@@ -874,6 +903,30 @@ export default function App() {
   const playersMap = roomData?.players || {};
   const teamsMap = roomData?.teams || {};
   const teamList = useMemo(() => Object.values(teamsMap), [teamsMap]);
+  const availablePositionCounts = useMemo(() => {
+    const counts = { GK: 0, DEF: 0, MID: 0, FWD: 0 };
+    Object.values(roomData?.players || {}).filter(p => p.status === 'AVAILABLE').forEach(p => { counts[p.pos] = (counts[p.pos] || 0) + 1; });
+    return counts;
+  }, [roomData?.players]);
+  const auctionLotIndex = roomData?.settings?.playerPoolCount
+    ? roomData.settings.playerPoolCount - ((roomData?.auction?.queue?.length || 0) + 1)
+    : 0;
+  const auctionBoardRefresh = Math.floor(auctionLotIndex / 5);
+  const [budgetBoardOrder, setBudgetBoardOrder] = useState([]);
+  const [auctioneerPlayerChoice, setAuctioneerPlayerChoice] = useState('');
+  useEffect(() => {
+    if (!roomData || roomData.status !== 'AUCTION') return;
+    const mine = teamList.find(t => t.id === user?.uid);
+    const others = teamList.filter(t => t.id !== user?.uid).sort((a, b) => b.budget - a.budget);
+    setBudgetBoardOrder([...(mine ? [mine.id] : []), ...others.map(t => t.id)]);
+  // Freeze budget ranking until five new players have gone through the auction.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auctionBoardRefresh, roomData?.status, teamList.length, user?.uid]);
+  const budgetBoardTeams = useMemo(() => {
+    const byId = Object.fromEntries(teamList.map(t => [t.id, t]));
+    const sorted = budgetBoardOrder.map(id => byId[id]).filter(Boolean);
+    return sorted.length === teamList.length ? sorted : teamList;
+  }, [teamList, budgetBoardOrder]);
 
   const currentAuctionPlayer = roomData?.auction?.currentPlayerId
     ? playersMap[roomData.auction.currentPlayerId]
@@ -915,7 +968,7 @@ export default function App() {
       if (timeRemaining < aiBidWindow && timeRemaining > 1500 && Math.random() < 0.48) {
         const aiTeams = Object.values(teamsMap).filter(t => t.isAI && t.id !== auc.highestBidderId);
         if (aiTeams.length > 0) {
-          const nextMinBid = auc.highestBidderId ? auc.currentBid + 1 : currentP.basePrice;
+          const nextMinBid = auc.highestBidderId ? auc.currentBid + 1 : getAuctionOpeningPrice(currentP);
           const targets = getAiPositionTargets(roomData.settings.squadSize);
           const candidateAi = aiTeams.map(team => {
             const counts = { GK: 0, DEF: 0, MID: 0, FWD: 0 };
@@ -950,17 +1003,17 @@ export default function App() {
           }
         }
       }
-    }, 1100);
+    }, 500);
 
     return () => clearInterval(timer);
-  }, [isHost, roomData, playersMap, teamsMap, roomCode]);
+  }, [isHost, roomData?.status, roomData?.auction?.currentPlayerId, roomData?.auction?.endsAt, roomCode]);
 
   // ==========================================================================
   // LOBBY & AUCTION HANDLERS
   // ==========================================================================
   const handleCreateRoom = async () => {
     if (!user) return;
-    if (!managerName.trim() || !teamName.trim()) {
+    if (hostModeConfig === 'player' && (!managerName.trim() || !teamName.trim())) {
       setErrorMsg('Please enter both your Manager Name and Club Name.');
       return;
     }
@@ -970,10 +1023,9 @@ export default function App() {
       const dataResponse = await fetch(`${import.meta.env.BASE_URL}fc27-current-men.json?v=20261204`);
       if (!dataResponse.ok) throw new Error('Player ratings could not be loaded. Please refresh and try again.');
       const sourcePool = await dataResponse.json();
-      const availablePool = playerPoolMode === 'all-leagues'
-        ? sourcePool.sort((a, b) => b.ovr - a.ovr).slice(0, 800)
-        : sourcePool.filter(p => p.league === selectedLeague);
-      if (availablePool.length < 200) throw new Error('That mode needs at least 200 available players. Choose a different pool.');
+      const modePlayers = playerPoolMode === 'all-leagues' ? sourcePool : sourcePool.filter(p => p.league === selectedLeague);
+      const availablePool = getStreamlinedAuctionPool(modePlayers);
+      if (availablePool.length < 100) throw new Error('This player pool does not have enough players for a complete auction.');
       const code = generateRoomCode();
       const initialPlayersObj = {};
       availablePool.forEach(p => {
@@ -996,16 +1048,18 @@ export default function App() {
         season: 1,
         settings: {
           startingBudget: startingBudgetConfig,
+          hostMode: hostModeConfig,
           seasonBudgetBoost: SEASON_BUDGET_BOOST,
           playerPoolMode,
           selectedLeague: playerPoolMode === 'all-leagues' ? null : selectedLeague,
           playerPoolCount: availablePool.length,
           squadSize: squadSizeConfig,
           auctionSeconds: auctionSecondsConfig,
+          tournamentFormat: tournamentFormatConfig,
           maxManagers: maxManagersConfig,
           fillWithAI: aiFillConfig
         },
-        teams: {
+        teams: hostModeConfig === 'auctioneer' ? {} : {
           [user.uid]: {
             id: user.uid,
             managerName: managerName.trim(),
@@ -1144,7 +1198,7 @@ export default function App() {
         teams: updatedTeams,
         auction: {
           currentPlayerId: firstPlayer.id,
-          currentBid: firstPlayer.basePrice,
+          currentBid: getAuctionOpeningPrice(firstPlayer),
           highestBidderId: null,
           highestBidderName: null,
           endsAt: Date.now() + (roomData.settings.auctionSeconds || 15) * 1000,
@@ -1163,7 +1217,7 @@ export default function App() {
     const player = playersMap[auc.currentPlayerId];
     if (!player) return;
 
-    const currentLeadingBid = auc.highestBidderId ? auc.currentBid : (player.basePrice - 1);
+    const currentLeadingBid = auc.highestBidderId ? auc.currentBid : (getAuctionOpeningPrice(player) - 1);
     const bidAmount = currentLeadingBid + bumpAmount;
 
     const spotsLeft = roomData.settings.squadSize - (myTeam.roster?.length || 0);
@@ -1191,6 +1245,54 @@ export default function App() {
       ]
     });
     setCustomBidInput('');
+  };
+
+  const updateAuctioneerRoom = async (nextTeams, nextPlayers = roomData.players, nextAuction = roomData.auction) => {
+    if (!isHost || roomData?.settings?.hostMode !== 'auctioneer') return;
+    const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'fc27_rooms', roomCode);
+    await updateDoc(roomRef, { teams: nextTeams, players: nextPlayers, auction: nextAuction });
+  };
+
+  const handleAuctioneerBudget = async (teamId, delta) => {
+    const nextTeams = { ...roomData.teams, [teamId]: { ...roomData.teams[teamId], budget: Math.max(0, (roomData.teams[teamId].budget || 0) + delta) } };
+    await updateAuctioneerRoom(nextTeams);
+  };
+
+  const handleAuctioneerRemovePlayer = async (teamId, playerId) => {
+    const team = roomData.teams[teamId];
+    const player = roomData.players[playerId];
+    const nextTeams = { ...roomData.teams, [teamId]: { ...team, roster: (team.roster || []).filter(id => id !== playerId), startingXI: (team.startingXI || []).filter(id => id !== playerId), budget: (team.budget || 0) + (player?.soldPrice || 1) } };
+    const nextPlayers = { ...roomData.players, [playerId]: { ...player, status: 'AVAILABLE', ownerId: null, soldPrice: 0 } };
+    const nextAuction = roomData.auction ? { ...roomData.auction, queue: [...new Set([...(roomData.auction.queue || []), playerId])] } : null;
+    await updateAuctioneerRoom(nextTeams, nextPlayers, nextAuction);
+  };
+
+  const handleAuctioneerAddPlayer = async (teamId, playerId) => {
+    const team = roomData.teams[teamId];
+    const player = roomData.players[playerId];
+    if (!team || !player || playerId === roomData.auction?.currentPlayerId || (team.roster || []).length >= roomData.settings.squadSize) return;
+    const nextTeams = { ...roomData.teams, [teamId]: { ...team, roster: [...team.roster, playerId], budget: Math.max(0, team.budget - 1) } };
+    const nextPlayers = { ...roomData.players, [playerId]: { ...player, status: 'SOLD', ownerId: teamId, soldPrice: 1 } };
+    const nextAuction = roomData.auction ? { ...roomData.auction, queue: (roomData.auction.queue || []).filter(id => id !== playerId) } : null;
+    await updateAuctioneerRoom(nextTeams, nextPlayers, nextAuction);
+  };
+
+  const handleAuctioneerPickNext = async () => {
+    const playerId = auctioneerPlayerChoice;
+    if (!playerId || !roomData?.players?.[playerId]) return;
+    const oldId = roomData.auction.currentPlayerId;
+    const nextPlayers = { ...roomData.players };
+    const nextTeams = { ...roomData.teams };
+    const oldPlayer = oldId ? nextPlayers[oldId] : null;
+    const leadingTeam = roomData.auction.highestBidderId ? nextTeams[roomData.auction.highestBidderId] : null;
+    if (leadingTeam && oldPlayer) {
+      nextTeams[leadingTeam.id] = { ...leadingTeam, roster: [...(leadingTeam.roster || []), oldId], budget: Math.max(0, leadingTeam.budget - roomData.auction.currentBid) };
+      nextPlayers[oldId] = { ...oldPlayer, status: 'SOLD', ownerId: leadingTeam.id, soldPrice: roomData.auction.currentBid };
+    } else if (oldId && oldPlayer) nextPlayers[oldId] = { ...oldPlayer, status: 'AVAILABLE' };
+    const nextQueue = (roomData.auction.queue || []).filter(id => id !== playerId);
+    const newAuction = { ...roomData.auction, currentPlayerId: playerId, currentBid: getAuctionOpeningPrice(nextPlayers[playerId]), highestBidderId: null, highestBidderName: null, endsAt: Date.now() + (roomData.settings.auctionSeconds || 15) * 1000, queue: !leadingTeam && oldId && oldId !== playerId ? [oldId, ...nextQueue] : nextQueue, bidHistory: [] };
+    await updateAuctioneerRoom(nextTeams, nextPlayers, newAuction);
+    setAuctioneerPlayerChoice('');
   };
 
   // Transitions from Auction -> Pre-Match Starting XI & Tactics Setup
@@ -1246,7 +1348,7 @@ export default function App() {
     if (nextQueue.length === 0 && anyTeamNeedsPlayers) {
       const unsoldRecycled = Object.values(updatedPlayers).filter(p => p.status === 'UNSOLD');
       unsoldRecycled.forEach(p => {
-        updatedPlayers[p.id] = { ...p, status: 'AVAILABLE', basePrice: 3 };
+        updatedPlayers[p.id] = { ...p, status: 'AVAILABLE' };
       });
       nextQueue = unsoldRecycled.map(p => p.id);
     }
@@ -1262,7 +1364,7 @@ export default function App() {
         players: updatedPlayers,
         auction: {
           currentPlayerId: nextPlayerId,
-          currentBid: nextP.basePrice,
+          currentBid: getAuctionOpeningPrice(nextP),
           highestBidderId: null,
           highestBidderName: null,
           endsAt: Date.now() + (latestRoomData.settings.auctionSeconds || 15) * 1000,
@@ -1282,9 +1384,7 @@ export default function App() {
       const updatedPlayers = JSON.parse(JSON.stringify(roomData.players));
       const squadTarget = roomData.settings.squadSize;
 
-      const pool = Object.values(updatedPlayers)
-        .filter(p => p.status === 'AVAILABLE')
-        .sort((a, b) => b.ovr - a.ovr);
+      const pool = Object.values(updatedPlayers).filter(p => p.status === 'AVAILABLE');
 
       const minPos = getAiPositionTargets(squadTarget);
 
@@ -1296,25 +1396,22 @@ export default function App() {
         for (const team of orderedTeams) {
           if (team.roster.length >= squadTarget) continue;
           const spotsLeft = squadTarget - team.roster.length;
-          const maxSpend = team.budget - Math.max(0, (spotsLeft - 1) * 3);
 
           const counts = { GK: 0, DEF: 0, MID: 0, FWD: 0 };
           team.roster.forEach(pid => {
             const pl = updatedPlayers[pid];
             if (pl) counts[pl.pos]++;
           });
-          const affordable = pool.filter(p => p.basePrice <= maxSpend);
-          if (!affordable.length) continue;
           const neededPositions = Object.keys(minPos).filter(pos => counts[pos] < minPos[pos]);
           const neededPos = neededPositions.sort((a, b) => (counts[a] / minPos[a]) - (counts[b] / minPos[b]))[0];
-          const positionalTargets = neededPos ? affordable.filter(p => p.pos === neededPos) : [];
-          const candidatePool = positionalTargets.length ? positionalTargets : affordable.filter(p => !minPos[p.pos] || counts[p.pos] < minPos[p.pos] + 1);
+          const positionalTargets = neededPos ? pool.filter(p => p.pos === neededPos) : [];
+          const candidatePool = positionalTargets.length ? positionalTargets : pool.filter(p => !minPos[p.pos] || counts[p.pos] < minPos[p.pos] + 1);
           if (!candidatePool.length) continue;
-          const bestPick = candidatePool.sort((a, b) => b.ovr - a.ovr)[0];
+          const bestPick = candidatePool[Math.floor(Math.random() * candidatePool.length)];
           const pickIdx = pool.findIndex(p => p.id === bestPick.id);
           if (pickIdx >= 0) {
             const chosen = pool.splice(pickIdx, 1)[0];
-            const finalPrice = Math.min(maxSpend, chosen.basePrice);
+            const finalPrice = 1;
             team.budget = Math.max(0, team.budget - finalPrice);
             team.roster.push(chosen.id);
             updatedPlayers[chosen.id] = {
@@ -1349,19 +1446,19 @@ export default function App() {
     });
   };
 
-  const handleAssignPlayerToSlot = async (playerId) => {
-    if (!user || !roomData || !myTeam || selectedSlotIdx === null) return;
+  const handleAssignPlayerToSlot = async (playerId, targetSlotIdx = selectedSlotIdx) => {
+    if (!user || !roomData || !myTeam || targetSlotIdx === null) return;
     const currentXI = [...(myTeam.startingXI || [])];
     const existingIdx = currentXI.indexOf(playerId);
 
     if (existingIdx !== -1) {
       // Swap positions on the pitch
-      const temp = currentXI[selectedSlotIdx];
-      currentXI[selectedSlotIdx] = playerId;
+      const temp = currentXI[targetSlotIdx];
+      currentXI[targetSlotIdx] = playerId;
       currentXI[existingIdx] = temp;
     } else {
       // Sub in from bench
-      currentXI[selectedSlotIdx] = playerId;
+      currentXI[targetSlotIdx] = playerId;
     }
 
     setSelectedSlotIdx(null);
@@ -1385,7 +1482,10 @@ export default function App() {
     if (!isHost || !roomData) return;
     setLoadingAction(true);
     try {
-      const schedule = generateDoubleRoundRobinSchedule(roomData.teams);
+      const format = roomData.settings.tournamentFormat || 'DOUBLE_ROUND_ROBIN';
+      const schedule = format === 'SINGLE_ELIMINATION'
+        ? [generateKnockoutMatchday(Object.keys(roomData.teams), 1)]
+        : generateDoubleRoundRobinSchedule(roomData.teams, format);
       const standings = {};
       Object.values(roomData.teams).forEach(t => {
         standings[t.id] = {
@@ -1422,14 +1522,27 @@ export default function App() {
       // Immediately simulate Matchday 1 so the Live Match Center launches into action
       const md1Results = simulateMatchdayEvents(schedule[0], roomData.teams, playersMap, roomData.season);
       applyMatchdayResultsToLeague(md1Results, standings, seasonStats);
+      let firstKnockoutChampion = null;
+      if (format === 'SINGLE_ELIMINATION') {
+        const winners = md1Results.map(match => match.homeGoals === match.awayGoals
+          ? ((roomData.teams[match.homeId]?.roster || []).reduce((sum, pid) => sum + (playersMap[pid]?.ovr || 0), 0) >= (roomData.teams[match.awayId]?.roster || []).reduce((sum, pid) => sum + (playersMap[pid]?.ovr || 0), 0) ? match.homeId : match.awayId)
+          : (match.homeGoals > match.awayGoals ? match.homeId : match.awayId));
+        const survivors = [...(schedule[0].byeIds || []), ...winners];
+        if (survivors.length <= 1) firstKnockoutChampion = survivors[0] || null;
+        else schedule.push(generateKnockoutMatchday(survivors, 2));
+      }
 
       const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'fc27_rooms', roomCode);
       await updateDoc(roomRef, {
         status: 'LEAGUE',
         league: {
           schedule,
+          format,
+          knockoutRound: 0,
           totalMatchdays: schedule.length,
           completedMatchdays: 1,
+          championId: firstKnockoutChampion,
+          stage: firstKnockoutChampion ? 'COMPLETE' : format === 'SINGLE_ELIMINATION' ? 'KNOCKOUT' : 'ROUND_ROBIN',
           standings,
           seasonStats,
           latestMatchdayResults: md1Results,
@@ -1493,20 +1606,61 @@ export default function App() {
   // Simulate Next Matchday (or Fast-Sim Rest of Season)
   const handleSimulateNextMatchdays = async (simAllRemaining = false) => {
     if (!isHost || !roomData?.league) return;
+    if (!simAllRemaining && isPlayingMatchday && liveClockMin < 90) {
+      setErrorMsg('Finish the current matchday broadcast before starting the next one. Use Instant FT if your group is ready.');
+      return;
+    }
+    const currentFixtures = roomData.league.latestMatchdayResults || [];
+    const expectedFixtures = roomData.league.schedule?.[roomData.league.completedMatchdays - 1]?.fixtures?.length || 0;
+    if (!simAllRemaining && currentFixtures.length < expectedFixtures) {
+      setErrorMsg('The current matchday is still being simulated. Wait for all fixtures to finish.');
+      return;
+    }
     setLoadingAction(true);
     try {
       const league = JSON.parse(JSON.stringify(roomData.league));
       let nextMd = league.completedMatchdays + 1;
-      const targetMd = simAllRemaining ? league.totalMatchdays : nextMd;
+      const targetMd = nextMd;
 
       let latestResults = league.latestMatchdayResults;
-      while (nextMd <= targetMd) {
+      while (nextMd <= (simAllRemaining ? league.totalMatchdays : targetMd)) {
         const mdObj = league.schedule[nextMd - 1];
+        if (!mdObj) break;
         const mdRes = simulateMatchdayEvents(mdObj, roomData.teams, playersMap, roomData.season);
         applyMatchdayResultsToLeague(mdRes, league.standings, league.seasonStats);
         league.allResults.push(...mdRes);
         latestResults = mdRes;
         league.completedMatchdays = nextMd;
+        const rankedTeamIds = Object.values(league.standings).sort((a, b) => b.pts - a.pts || b.gd - a.gd || b.gf - a.gf).map(t => t.teamId);
+        const winnerIds = mdRes.map(match => {
+          if (match.homeGoals !== match.awayGoals) return match.homeGoals > match.awayGoals ? match.homeId : match.awayId;
+          const squadScore = id => (roomData.teams[id]?.roster || []).reduce((sum, pid) => sum + (playersMap[pid]?.ovr || 0), 0);
+          return squadScore(match.homeId) >= squadScore(match.awayId) ? match.homeId : match.awayId;
+        });
+        if (league.format === 'SINGLE_ELIMINATION' && league.stage !== 'COMPLETE') {
+          const survivors = [...(mdObj.byeIds || []), ...winnerIds];
+          if (survivors.length <= 1) {
+            league.stage = 'COMPLETE';
+            league.championId = survivors[0] || null;
+            league.totalMatchdays = nextMd;
+          } else {
+            league.schedule.push(generateKnockoutMatchday(survivors, nextMd + 1));
+            league.totalMatchdays = league.schedule.length;
+          }
+        } else if (league.format === 'ROUND_ROBIN_THEN_KNOCKOUT' && league.stage === 'ROUND_ROBIN' && nextMd === league.totalMatchdays) {
+          const seeds = rankedTeamIds.slice(0, Math.min(4, rankedTeamIds.length));
+          const isFinal = seeds.length < 4;
+          const fixtures = isFinal ? [{ homeId: seeds[0], awayId: seeds[1] }] : [{ homeId: seeds[0], awayId: seeds[3] }, { homeId: seeds[1], awayId: seeds[2] }];
+          league.schedule.push({ matchday: nextMd + 1, fixtures, stage: isFinal ? 'FINAL' : 'SEMIFINALS' });
+          league.totalMatchdays = league.schedule.length;
+          league.stage = 'KNOCKOUT';
+        } else if (league.format === 'ROUND_ROBIN_THEN_KNOCKOUT' && league.stage === 'KNOCKOUT' && mdObj.stage === 'SEMIFINALS') {
+          league.schedule.push({ matchday: nextMd + 1, fixtures: [{ homeId: winnerIds[0], awayId: winnerIds[1] }], stage: 'FINAL' });
+          league.totalMatchdays = league.schedule.length;
+        } else if (league.format === 'ROUND_ROBIN_THEN_KNOCKOUT' && mdObj.stage === 'FINAL') {
+          league.stage = 'COMPLETE';
+          league.championId = winnerIds[0] || null;
+        }
         nextMd++;
       }
 
@@ -1521,7 +1675,7 @@ export default function App() {
         if (!updatedHistory.some(h => h.season === roomData.season)) {
           updatedHistory.push({
             season: roomData.season,
-            champion: sorted[0]
+            champion: league.championId ? league.standings[league.championId] : sorted[0]
           });
         }
       }
@@ -1675,7 +1829,7 @@ export default function App() {
         league: null,
         auction: {
           currentPlayerId: firstPlayer.id,
-          currentBid: firstPlayer.basePrice,
+          currentBid: getAuctionOpeningPrice(firstPlayer),
           highestBidderId: null,
           highestBidderName: null,
           endsAt: Date.now() + (roomData.settings.auctionSeconds || 15) * 1000,
@@ -1755,17 +1909,25 @@ export default function App() {
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               <button type="button" onClick={() => setPlayerPoolMode('all-leagues')} className={`rounded-xl border p-4 text-left transition-all hover:-translate-y-0.5 ${playerPoolMode === 'all-leagues' ? 'border-emerald-400 bg-emerald-500/10 shadow-lg shadow-emerald-950/30' : 'border-slate-800 bg-slate-950/70 hover:border-slate-600'}`}>
-                <span className="mb-2 block text-2xl">🌍</span><strong className="block text-sm text-white">World Draft</strong><span className="mt-1 block text-xs text-slate-400">Top 800 stars across the five major leagues</span>
+                <span className="mb-2 block text-2xl">🌍</span><strong className="block text-sm text-white">World Draft</strong><span className="mt-1 block text-xs text-slate-400">100 stars · balanced across four positions</span>
               </button>
               {LEAGUE_OPTIONS.map(league => <button type="button" key={league.id} onClick={() => { setSelectedLeague(league.id); setPlayerPoolMode('league'); }} className={`rounded-xl border p-4 text-left transition-all hover:-translate-y-0.5 ${playerPoolMode === 'league' && selectedLeague === league.id ? 'border-emerald-400 bg-emerald-500/10 shadow-lg shadow-emerald-950/30' : 'border-slate-800 bg-slate-950/70 hover:border-slate-600'}`}>
-                <span className="mb-2 block text-2xl">{league.flag}</span><strong className="block text-sm text-white">{league.name}</strong><span className="mt-1 block text-xs text-slate-400">Current season · {league.count} rated players</span>
+                <span className="mb-2 block text-2xl">{league.flag}</span><strong className="block text-sm text-white">{league.name}</strong><span className="mt-1 block text-xs text-slate-400">Current season · 100-player auction shortlist</span>
               </button>)}
             </div>
-            <p className="mt-3 text-[11px] text-slate-500">Each pool has 500 or more players and uses EA FC 27 ratings. The league is set for the whole room.</p>
+            <p className="mt-3 text-[11px] text-slate-500">Each pool has 100 players: 30 attackers, 30 midfielders, 30 defenders and 10 goalkeepers. The league is set for the whole room.</p>
+          </section>
+
+          <section className="max-w-3xl mx-auto mb-6 rounded-2xl border border-slate-800 bg-[#0d1526] p-5">
+            <h3 className="mb-3 text-xs font-black uppercase tracking-wider text-emerald-400">Step 2: Choose your role</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button type="button" onClick={() => setHostModeConfig('player')} className={`rounded-xl border p-4 text-left ${hostModeConfig === 'player' ? 'border-emerald-400 bg-emerald-500/10' : 'border-slate-800 bg-slate-950/70'}`}><strong className="block text-sm text-white">Player / Host</strong><span className="mt-1 block text-xs text-slate-400">Manage your own club and run the room.</span></button>
+              <button type="button" onClick={() => { setHostModeConfig('auctioneer'); setAiFillConfig(false); }} className={`rounded-xl border p-4 text-left ${hostModeConfig === 'auctioneer' ? 'border-amber-400 bg-amber-500/10' : 'border-slate-800 bg-slate-950/70'}`}><strong className="block text-sm text-white">Auctioneer / Admin</strong><span className="mt-1 block text-xs text-slate-400">Run the auction without owning a club; manage budgets, squads and the player on the block.</span></button>
+            </div>
           </section>
 
           {/* Manager Profile */}
-          <div className="max-w-3xl mx-auto bg-[#0d1526] border border-slate-800 rounded-2xl p-5 mb-6 shadow-xl">
+          {hostModeConfig === 'player' && <div className="max-w-3xl mx-auto bg-[#0d1526] border border-slate-800 rounded-2xl p-5 mb-6 shadow-xl">
             <h3 className="text-xs font-black uppercase tracking-wider text-emerald-400 mb-3.5 flex items-center gap-2">
               <Shield className="w-4 h-4" /> Step 2: Manager & Club Identity
             </h3>
@@ -1791,7 +1953,7 @@ export default function App() {
                 />
               </div>
             </div>
-          </div>
+          </div>}
 
           <div className="max-w-3xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* Create Room */}
@@ -1811,17 +1973,17 @@ export default function App() {
                       </div>
                       <div className="flex items-center rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5">
                         <span className="text-sm font-bold text-emerald-300">$</span>
-                        <input id="round-budget" type="number" min="40" max="500" step="5" value={startingBudgetConfig}
-                          onChange={e => setStartingBudgetConfig(Math.min(500, Math.max(40, Number(e.target.value) || 40)))}
+                        <input id="round-budget" type="number" min="100" max="1000" step="10" value={startingBudgetConfig}
+                          onChange={e => setStartingBudgetConfig(Math.min(1000, Math.max(100, Number(e.target.value) || 100)))}
                           className="w-16 bg-transparent py-1.5 text-right text-sm font-black text-emerald-300 outline-none" />
                         <span className="ml-1 text-xs font-bold text-emerald-300">M</span>
                       </div>
                     </div>
-                    <input aria-label="Starting budget amount" type="range" min="40" max="500" step="5" value={startingBudgetConfig}
+                    <input aria-label="Starting budget amount" type="range" min="100" max="1000" step="10" value={startingBudgetConfig}
                       onChange={e => setStartingBudgetConfig(Number(e.target.value))} className="w-full accent-emerald-400" />
-                    <div className="flex justify-between text-[10px] text-slate-600"><span>$40M</span><span>$500M</span></div>
+                    <div className="flex justify-between text-[10px] text-slate-600"><span>$100M</span><span>$1B</span></div>
                     <div className="mt-2 flex gap-1.5">
-                      {[120, 140, 180].map(val => <button key={val} onClick={() => setStartingBudgetConfig(val)}
+                      {[100, 250, 500, 1000].map(val => <button key={val} onClick={() => setStartingBudgetConfig(val)}
                         className={`flex-1 rounded-md border py-1 text-[10px] font-bold transition ${startingBudgetConfig === val ? 'border-emerald-500/60 text-emerald-300' : 'border-slate-800 text-slate-500 hover:text-slate-300'}`}>${val}M</button>)}
                     </div>
                   </div>
@@ -1831,7 +1993,7 @@ export default function App() {
                       <label htmlFor="round-squad-size" className="mb-1.5 block text-xs font-semibold text-slate-400">Squad Size</label>
                       <div className="flex items-center rounded-lg border border-slate-800 bg-slate-950 px-3">
                         <input id="round-squad-size" type="number" min="11" max="25" value={squadSizeConfig}
-                          onChange={e => setSquadSizeConfig(Math.min(25, Math.max(11, Number(e.target.value) || 11)))}
+                          onChange={e => { const size = Math.min(25, Math.max(11, Number(e.target.value) || 11)); setSquadSizeConfig(size); setMaxManagersConfig(current => Math.min(current, Math.max(2, Math.floor(100 / size)))); }}
                           className="w-full bg-transparent py-2 text-sm font-bold text-white outline-none" />
                         <span className="text-[10px] text-slate-500">players</span>
                       </div>
@@ -1846,9 +2008,19 @@ export default function App() {
                   </div>
 
                   <div>
+                    <label htmlFor="round-format" className="mb-1.5 block text-xs font-semibold text-slate-400">Tournament Format</label>
+                    <select id="round-format" value={tournamentFormatConfig} onChange={e => setTournamentFormatConfig(e.target.value)} className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-2.5 text-sm font-bold text-white outline-none focus:border-emerald-500">
+                      <option value="DOUBLE_ROUND_ROBIN">Home & away league</option>
+                      <option value="SINGLE_ROUND_ROBIN">Single round robin</option>
+                      <option value="ROUND_ROBIN_THEN_KNOCKOUT">Round robin + top four playoffs</option>
+                      <option value="SINGLE_ELIMINATION">Single elimination cup</option>
+                    </select>
+                  </div>
+
+                  <div>
                     <label htmlFor="round-managers" className="mb-1.5 block text-xs font-semibold text-slate-400">Maximum Clubs</label>
                     <div className="flex items-center gap-3 rounded-lg border border-slate-800 bg-slate-950 px-3 py-2">
-                      <input id="round-managers" type="range" min="2" max="8" value={maxManagersConfig}
+                      <input id="round-managers" type="range" min="2" max={Math.min(8, Math.floor(100 / squadSizeConfig))} value={Math.min(maxManagersConfig, Math.floor(100 / squadSizeConfig))}
                         onChange={e => setMaxManagersConfig(Number(e.target.value))} className="w-full accent-emerald-400" />
                       <span className="min-w-16 text-right text-xs font-bold text-white">{maxManagersConfig} clubs</span>
                     </div>
@@ -1901,7 +2073,7 @@ export default function App() {
                 <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800/80 space-y-2 text-xs text-slate-400">
                   <p className="font-bold text-slate-200">Season Loop Highlights:</p>
                   <ul className="space-y-1 list-disc list-inside text-[11px]">
-                    <li>Shuffled live auction from a pool of 200+ rated players.</li>
+                    <li>Shuffled live auction: 30 top-rated players per outfield position and 10 keepers.</li>
                     <li>Interactive 4-3-3, 4-4-2, 4-2-3-1 & 3-5-2 Starting XI builder.</li>
                     <li>Live 90-minute broadcast matchdays with 1x/2x/4x speed.</li>
                   </ul>
@@ -2100,6 +2272,14 @@ export default function App() {
               <Gavel className="w-3.5 h-3.5" /> Live Auction Block
             </button>
           )}
+          {roomData.status === 'AUCTION' && myTeam && (
+            <button onClick={() => setActiveTab('squad')} className={`px-4 py-2.5 text-xs font-bold border-b-2 transition whitespace-nowrap flex items-center gap-1.5 ${activeTab === 'squad' ? 'border-sky-400 text-sky-400' : 'border-transparent text-slate-400 hover:text-slate-200'}`}>
+              <Users className="w-3.5 h-3.5" /> My Squad ({myTeam.roster?.length || 0})
+            </button>
+          )}
+          {isHost && roomData.settings.hostMode === 'auctioneer' && (
+            <button onClick={() => setActiveTab('auctioneer')} className={`px-4 py-2.5 text-xs font-bold border-b-2 transition whitespace-nowrap flex items-center gap-1.5 ${activeTab === 'auctioneer' ? 'border-amber-400 text-amber-400' : 'border-transparent text-slate-400 hover:text-slate-200'}`}><Shield className="w-3.5 h-3.5" /> Auctioneer Desk</button>
+          )}
           {(roomData.status === 'TACTICS' || roomData.status === 'LEAGUE') && (
             <button
               onClick={() => setActiveTab('tactics')}
@@ -2205,7 +2385,7 @@ export default function App() {
                       )}
                     </div>
                     <h2 className="text-2xl sm:text-3xl font-black text-white tracking-tight">{currentAuctionPlayer.name}</h2>
-                    <p className="text-xs text-slate-400 mt-1">Starting Value: <strong className="text-amber-300">${currentAuctionPlayer.basePrice}M</strong></p>
+                  <p className="text-xs text-slate-400 mt-1">Opening Bid: <strong className="text-amber-300">${getAuctionOpeningPrice(currentAuctionPlayer)}M</strong> <span className="text-slate-600">· Market value ${currentAuctionPlayer.basePrice}M</span></p>
                   </div>
                 </div>
 
@@ -2246,14 +2426,14 @@ export default function App() {
                       )}
                     </span>
                   ) : (
-                    <span className="text-sm font-semibold text-slate-500 italic">Open for bids at ${currentAuctionPlayer.basePrice}M</span>
+                    <span className="text-sm font-semibold text-slate-500 italic">Open for bids at ${getAuctionOpeningPrice(currentAuctionPlayer)}M</span>
                   )}
                 </div>
               </div>
 
               {/* Streamlined +1M / +2M Bidding Controls */}
               {myTeam && (() => {
-                const currentLeadingBid = roomData.auction.highestBidderId ? roomData.auction.currentBid : (currentAuctionPlayer.basePrice - 1);
+                const currentLeadingBid = roomData.auction.highestBidderId ? roomData.auction.currentBid : (getAuctionOpeningPrice(currentAuctionPlayer) - 1);
                 const nextBid1 = currentLeadingBid + 1;
                 const nextBid2 = currentLeadingBid + 2;
                 const spotsLeft = roomData.settings.squadSize - (myTeam.roster?.length || 0);
@@ -2345,8 +2525,11 @@ export default function App() {
               <h3 className="text-sm font-bold text-white mb-3.5 flex items-center gap-2">
                 <DollarSign className="w-4 h-4 text-emerald-400" /> Club Budgets & Squads
               </h3>
+              <div className="mb-3 rounded-lg border border-slate-800 bg-slate-950/70 p-2.5 text-[10px] font-mono text-slate-400">
+                Available: <span className="text-amber-300">GK {availablePositionCounts.GK}</span> · <span className="text-sky-300">DEF {availablePositionCounts.DEF}</span> · <span className="text-emerald-300">MID {availablePositionCounts.MID}</span> · <span className="text-rose-300">ATK {availablePositionCounts.FWD}</span>
+              </div>
               <div className="space-y-2.5">
-                {teamList.map(t => {
+                {budgetBoardTeams.map(t => {
                   const rosterObjs = (t.roster || []).map(id => playersMap[id]).filter(Boolean);
                   const counts = { GK: 0, DEF: 0, MID: 0, FWD: 0 };
                   rosterObjs.forEach(p => { counts[p.pos]++; });
@@ -2375,6 +2558,25 @@ export default function App() {
               </div>
             </div>
           </div>
+        </main>
+      )}
+
+      {activeTab === 'squad' && roomData.status === 'AUCTION' && myTeam && (
+        <main className="max-w-7xl mx-auto w-full px-4 py-6 page-enter">
+          <section className="rounded-2xl border border-sky-500/20 bg-[#0d1526] p-5 sm:p-7 shadow-xl">
+            <div className="flex items-center justify-between gap-3 mb-5"><div><p className="text-xs font-black uppercase tracking-widest text-sky-300">Live auction · Your club</p><h1 className="mt-1 text-2xl font-black text-white">{myTeam.teamName} squad</h1></div><div className="rounded-xl bg-slate-950 px-4 py-2 text-right"><span className="block text-[10px] uppercase text-slate-500">Available budget</span><strong className="text-lg text-emerald-300">${myTeam.budget}M</strong></div></div>
+            {!(myTeam.roster || []).length ? <p className="rounded-xl border border-dashed border-slate-700 p-8 text-center text-sm text-slate-400">Your squad is empty so far. Signed players will appear here as the auction moves on.</p> : <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">{myTeam.roster.map(id => playersMap[id]).filter(Boolean).map(p => <article key={p.id} className="rounded-xl border border-slate-800 bg-slate-950/70 p-4"><div className="flex items-start justify-between gap-2"><div><strong className="text-sm text-white">{p.name}</strong><p className="mt-1 text-xs text-slate-400">{p.pos} · Age {p.age} · OVR {p.ovr}</p></div><span className="rounded-md bg-emerald-500/10 px-2 py-1 text-xs font-black text-emerald-300">${p.soldPrice || 1}M</span></div></article>)}</div>}
+          </section>
+        </main>
+      )}
+
+      {activeTab === 'auctioneer' && isHost && roomData.settings.hostMode === 'auctioneer' && (
+        <main className="max-w-7xl mx-auto w-full px-4 py-6 space-y-5 page-enter">
+          <section className="rounded-2xl border border-amber-500/20 bg-[#0d1526] p-5 sm:p-7 shadow-xl">
+            <p className="text-xs font-black uppercase tracking-widest text-amber-300">Auctioneer / admin</p><h1 className="mt-1 text-2xl font-black text-white">Room control desk</h1><p className="mt-1 text-sm text-slate-400">Adjust budgets, edit squads and set the next player on the block.</p>
+            {roomData.status === 'AUCTION' && <div className="mt-5 flex flex-col sm:flex-row gap-2"><select aria-label="Select next player" value={auctioneerPlayerChoice} onChange={e => setAuctioneerPlayerChoice(e.target.value)} className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white"><option value="">Choose a player to bring up next…</option>{Object.values(roomData.players).filter(p => p.status === 'AVAILABLE' && p.id !== roomData.auction.currentPlayerId).sort((a,b) => b.ovr-a.ovr).map(p => <option key={p.id} value={p.id}>{p.name} · {p.pos} · OVR {p.ovr}</option>)}</select><button onClick={handleAuctioneerPickNext} disabled={!auctioneerPlayerChoice || loadingAction} className="rounded-xl bg-amber-400 px-4 py-2.5 text-sm font-black text-slate-950 disabled:opacity-40">Bring to auction</button></div>}
+          </section>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">{teamList.map(team => <section key={team.id} className="rounded-2xl border border-slate-800 bg-[#0d1526] p-4"><div className="flex items-center justify-between gap-3"><div><h2 className="font-black text-white">{team.teamName}</h2><p className="text-xs text-slate-400">{team.managerName} · {team.roster.length}/{roomData.settings.squadSize} players</p></div><div className="flex items-center gap-1"><button onClick={() => handleAuctioneerBudget(team.id, -10)} className="rounded-lg border border-slate-700 px-2.5 py-1.5 text-xs text-white">−$10M</button><strong className="min-w-20 text-center text-emerald-300">${team.budget}M</strong><button onClick={() => handleAuctioneerBudget(team.id, 10)} className="rounded-lg border border-slate-700 px-2.5 py-1.5 text-xs text-white">+$10M</button></div></div><div className="mt-3 flex gap-2"><select id={`admin-player-${team.id}`} className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white"><option value="">Add an available player…</option>{Object.values(roomData.players).filter(p => p.status === 'AVAILABLE').sort((a,b) => b.ovr-a.ovr).map(p => <option key={p.id} value={p.id}>{p.name} · {p.pos} · {p.ovr}</option>)}</select><button onClick={() => { const el = document.getElementById(`admin-player-${team.id}`); if (el?.value) handleAuctioneerAddPlayer(team.id, el.value); }} className="rounded-lg bg-emerald-500 px-3 py-2 text-xs font-black text-slate-950">Add · $1M</button></div><div className="mt-3 flex flex-wrap gap-2">{(team.roster || []).map(id => roomData.players[id]).filter(Boolean).map(p => <span key={p.id} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-[11px] text-slate-300">{p.name}<button aria-label={`Remove ${p.name}`} onClick={() => handleAuctioneerRemovePlayer(team.id, p.id)} className="font-black text-rose-400">×</button></span>)}</div></section>)}</div>
         </main>
       )}
 
@@ -2425,7 +2627,7 @@ export default function App() {
                   {formation.slots.map((slot, idx) => {
                     const player = playersMap[startingXI[idx]];
                     const isSelected = selectedSlotIdx === idx;
-                    return <button key={slot.id} onClick={() => roomData.status === 'TACTICS' && setSelectedSlotIdx(isSelected ? null : idx)} disabled={roomData.status !== 'TACTICS'}
+                    return <button key={slot.id} onClick={() => roomData.status === 'TACTICS' && setSelectedSlotIdx(isSelected ? null : idx)} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); const pid = e.dataTransfer.getData('text/player-id'); if (pid && roomData.status === 'TACTICS') handleAssignPlayerToSlot(pid, idx); }} disabled={roomData.status !== 'TACTICS'}
                       style={{ left: `${slot.x}%`, top: `${slot.y}%`, animationDelay: `${idx * 45}ms` }}
                       className={`absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-1 group player-enter disabled:cursor-default`}>
                       <span className={`w-10 h-10 sm:w-12 sm:h-12 rounded-full border-2 flex items-center justify-center text-xs font-black shadow-xl transition-all duration-200 group-hover:scale-110 ${isSelected ? 'border-amber-300 bg-amber-400 text-slate-950 scale-110 ring-4 ring-amber-300/20' : player ? 'border-emerald-200 bg-slate-950/90 text-white group-hover:border-white' : 'border-white/40 bg-slate-950/65 text-slate-300 group-hover:border-emerald-300'}`}>{player?.ovr ?? slot.label}</span>
@@ -2439,12 +2641,14 @@ export default function App() {
                   <div className="flex items-center justify-between gap-2 mb-3"><h2 className="font-black text-white">{selectedSlotIdx === null ? 'Your squad' : `Choose for ${formation.slots[selectedSlotIdx]?.label}`}</h2>{selectedSlotIdx !== null && <button onClick={() => setSelectedSlotIdx(null)} className="text-xs text-slate-400 hover:text-white">Cancel</button>}</div>
                   {selectedSlotIdx !== null && selectedPlayer && <button onClick={() => handleAssignPlayerToSlot(selectedPlayer.id)} className="w-full mb-2 flex items-center justify-between rounded-xl border border-emerald-400/30 bg-emerald-500/10 p-3 text-left hover:bg-emerald-500/20 transition"><span className="text-xs text-emerald-200">Keep current player</span><strong className="text-white text-xs">{selectedPlayer.name}</strong></button>}
                   <div className="space-y-2 max-h-[440px] overflow-y-auto pr-1">
-                    {(selectedSlotIdx === null ? xiPlayers : rosterPlayers).filter(player => selectedSlotIdx === null || player.id !== startingXI[selectedSlotIdx]).map((player, idx) => (
-                      <button key={player.id} onClick={() => selectedSlotIdx !== null && handleAssignPlayerToSlot(player.id)} disabled={selectedSlotIdx === null || roomData.status !== 'TACTICS'}
+                    {rosterPlayers.filter(player => selectedSlotIdx === null || player.id !== startingXI[selectedSlotIdx]).map((player, idx) => (
+                      <button key={player.id} draggable={roomData.status === 'TACTICS'} onDragStart={e => e.dataTransfer.setData('text/player-id', player.id)} onClick={() => selectedSlotIdx !== null && handleAssignPlayerToSlot(player.id)} disabled={roomData.status !== 'TACTICS'}
                         style={{ animationDelay: `${idx * 25}ms` }} className="w-full player-enter flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-900/80 p-2.5 text-left transition-all hover:-translate-y-0.5 hover:border-emerald-500/50 hover:bg-slate-800 disabled:cursor-default disabled:hover:translate-y-0">
                         <span className={`w-10 h-10 rounded-lg flex items-center justify-center font-black text-sm shrink-0 ${getOvrBadgeStyle(player.ovr)}`}>{player.ovr}</span>
                         <span className="min-w-0 flex-1"><strong className="block truncate text-xs text-white">{player.name}</strong><span className="text-[10px] text-slate-400">{player.pos} · Age {player.age}</span></span>
-                        {selectedSlotIdx !== null && <span className="text-[10px] font-bold text-emerald-300">{starters.has(player.id) ? 'Swap' : 'Select'}</span>}
+                        <span className="text-[10px] font-bold text-emerald-300">{selectedSlotIdx !== null ? (starters.has(player.id) ? 'Swap' : 'Select') : (starters.has(player.id) ? 'Starter' : 'Drag to XI')}</span>
+                        <span role="button" tabIndex={0} onClick={e => { e.stopPropagation(); setFlippedPlayerId(current => current === player.id ? null : player.id); }} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); setFlippedPlayerId(current => current === player.id ? null : player.id); } }} className="rounded-md border border-slate-700 px-1.5 py-1 text-[9px] font-bold text-sky-300">{flippedPlayerId === player.id ? 'Card' : 'Stats'}</span>
+                        {flippedPlayerId === player.id && <span className="absolute left-3 right-3 -bottom-14 z-20 grid grid-cols-6 gap-1 rounded-lg border border-sky-500/30 bg-slate-950 p-2 text-center shadow-xl">{[['PAC',player.pac],['SHO',player.sho],['PAS',player.pas],['DRI',player.dri],['DEF',player.def],['PHY',player.phy]].map(([label,value]) => <span key={label}><small className="block text-[8px] text-slate-500">{label}</small><strong className="text-[10px] text-white">{value}</strong></span>)}</span>}
                       </button>
                     ))}
                     {selectedSlotIdx !== null && rosterPlayers.length <= 1 && <p className="rounded-xl border border-dashed border-slate-700 p-4 text-xs text-slate-400">Add another player to your squad to make a swap.</p>}
@@ -2475,6 +2679,7 @@ export default function App() {
         const activeIdx = Math.min(Math.max(0, myMatchIdx >= 0 ? myMatchIdx : 0), currentMdFixtures.length - 1);
         const focusedMatch = currentMdFixtures[activeIdx] || currentMdFixtures[0];
         const seasonComplete = league.completedMatchdays >= league.totalMatchdays;
+        const championRow = league.championId ? league.standings[league.championId] : sortedStandings[0];
 
         const getLiveScore = (match) => {
           if (!match) return { h: 0, a: 0 };
@@ -2541,11 +2746,11 @@ export default function App() {
                   <>
                     <button
                       onClick={() => handleSimulateNextMatchdays(false)}
-                      disabled={loadingAction}
+                      disabled={loadingAction || (isPlayingMatchday && liveClockMin < 90)}
                       className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center gap-1.5 shadow-lg shadow-emerald-500/20"
                     >
                       <Zap className="w-3.5 h-3.5 fill-current" />
-                      {loadingAction ? 'Simulating...' : `Play Matchday ${league.completedMatchdays + 1}`}
+                      {loadingAction ? 'Simulating...' : isPlayingMatchday && liveClockMin < 90 ? 'Finish this matchday first' : `Play Matchday ${league.completedMatchdays + 1}`}
                     </button>
                     <button
                       onClick={() => handleSimulateNextMatchdays(true)}
@@ -2570,7 +2775,7 @@ export default function App() {
             </div>
 
             {/* Season Champion Banner when all matchdays conclude */}
-            {seasonComplete && sortedStandings[0] && (
+            {seasonComplete && championRow && (
               <div className="bg-gradient-to-r from-amber-500/20 via-[#0d1526] to-emerald-500/20 border border-amber-500/40 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-center gap-4">
                   <div className="w-12 h-12 rounded-2xl bg-amber-400 text-slate-950 flex items-center justify-center shadow-lg">
@@ -2578,11 +2783,11 @@ export default function App() {
                   </div>
                   <div>
                     <span className="text-[11px] font-black uppercase tracking-wider text-amber-400">
-                      Season {roomData.season} League Champions
+                      Season {roomData.season} {league.format === 'SINGLE_ELIMINATION' || league.format === 'ROUND_ROBIN_THEN_KNOCKOUT' ? 'Tournament Champions' : 'League Champions'}
                     </span>
-                    <h3 className="text-2xl font-black text-white">{sortedStandings[0].teamName}</h3>
+                    <h3 className="text-2xl font-black text-white">{championRow.teamName}</h3>
                     <p className="text-xs text-slate-300">
-                      {sortedStandings[0].pts} Points • {sortedStandings[0].w}W {sortedStandings[0].d}D {sortedStandings[0].l}L • GD {sortedStandings[0].gd > 0 ? `+${sortedStandings[0].gd}` : sortedStandings[0].gd}
+                      {championRow.pts} Points • {championRow.w}W {championRow.d}D {championRow.l}L • GD {championRow.gd > 0 ? `+${championRow.gd}` : championRow.gd}
                     </p>
                   </div>
                 </div>
