@@ -1280,7 +1280,7 @@ export default function App() {
     if (!team || !player || playerId === roomData.auction?.currentPlayerId || (team.roster || []).length >= roomData.settings.squadSize) return;
     const nextTeams = { ...roomData.teams, [teamId]: { ...team, roster: [...team.roster, playerId], budget: Math.max(0, team.budget - 1) } };
     const nextPlayers = { ...roomData.players, [playerId]: { ...player, status: 'SOLD', ownerId: teamId, soldPrice: 1 } };
-    const nextAuction = roomData.auction ? { ...roomData.auction, queue: (roomData.auction.queue || []).filter(id => id !== playerId) } : null;
+    const nextQueue = (roomData.auction?.queue || []).filter(id => id !== playerId); const nextAuction = roomData.auction ? { ...roomData.auction, queue: nextQueue } : null; const anyTeamNeedsPlayers = Object.values(nextTeams).some(t => (t.roster?.length || 0) < roomData.settings.squadSize); if (roomData.status === 'AUCTION' && !roomData.auction?.currentPlayerId && (!anyTeamNeedsPlayers || nextQueue.length === 0)) { await transitionToTacticsPhase(nextTeams, nextPlayers); return; }
     await updateAuctioneerRoom(nextTeams, nextPlayers, nextAuction);
   };
 
