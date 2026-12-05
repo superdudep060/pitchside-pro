@@ -914,6 +914,8 @@ export default function App() {
   const auctionBoardRefresh = Math.floor(auctionLotIndex / 5);
   const [budgetBoardOrder, setBudgetBoardOrder] = useState([]);
   const [auctioneerPlayerChoice, setAuctioneerPlayerChoice] = useState('');
+  const [auctioneerPositionFilter, setAuctioneerPositionFilter] = useState('ALL');
+  const [auctioneerPlayerSearch, setAuctioneerPlayerSearch] = useState('');
   useEffect(() => {
     if (!roomData || roomData.status !== 'AUCTION') return;
     const mine = teamList.find(t => t.id === user?.uid);
@@ -927,6 +929,11 @@ export default function App() {
     const sorted = budgetBoardOrder.map(id => byId[id]).filter(Boolean);
     return sorted.length === teamList.length ? sorted : teamList;
   }, [teamList, budgetBoardOrder]);
+  const auctioneerPickerPlayers = useMemo(() => Object.values(playersMap)
+    .filter(p => p.status === 'AVAILABLE' && p.id !== roomData?.auction?.currentPlayerId)
+    .filter(p => auctioneerPositionFilter === 'ALL' || p.pos === auctioneerPositionFilter)
+    .filter(p => !auctioneerPlayerSearch.trim() || p.name.toLowerCase().includes(auctioneerPlayerSearch.trim().toLowerCase()))
+    .sort((a, b) => b.ovr - a.ovr), [playersMap, roomData?.auction?.currentPlayerId, auctioneerPositionFilter, auctioneerPlayerSearch]);
 
   const currentAuctionPlayer = roomData?.auction?.currentPlayerId
     ? playersMap[roomData.auction.currentPlayerId]
@@ -1356,7 +1363,14 @@ export default function App() {
     if (!anyTeamNeedsPlayers || nextQueue.length === 0) {
       await transitionToTacticsPhase(updatedTeams, updatedPlayers);
     } else {
-      const nextPlayerId = nextQueue.shift();
+      if (latestRoomData.settings.hostMode === 'auctioneer') {
+        const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'fc27_rooms', latestRoomData.code);
+        await updateDoc(roomRef, { teams: updatedTeams, players: updatedPlayers, auction: { currentPlayerId: null, currentBid: 0, highestBidderId: null, highestBidderName: null, endsAt: 0, queue: nextQueue, bidHistory: [], awaitingSelection: true } });
+        setActiveTab('auctioneer');
+        return;
+      }
+      const randomIndex = Math.floor(Math.random() * nextQueue.length);
+      const nextPlayerId = nextQueue.splice(randomIndex, 1)[0];
       const nextP = updatedPlayers[nextPlayerId];
       const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'fc27_rooms', latestRoomData.code);
       await updateDoc(roomRef, {
@@ -2343,6 +2357,7 @@ export default function App() {
       {/* ==================================================================== */}
       {/* PHASE 1: LIVE MARQUEE AUCTION BLOCK                                  */}
       {/* ==================================================================== */}
+      {activeTab === 'auction' && roomData.status === 'AUCTION' && !currentAuctionPlayer && <main className="max-w-3xl mx-auto w-full px-4 py-20 text-center"><div className="rounded-2xl border border-amber-400/20 bg-[#0d1526] p-10"><div className="text-3xl">🎙️</div><h1 className="mt-3 text-2xl font-black text-white">The auctioneer is choosing the next player</h1><p className="mt-2 text-sm text-slate-400">The next lot will appear here shortly. Check your squad while you wait.</p><button onClick={() => setActiveTab('squad')} className="mt-5 rounded-xl border border-sky-400/30 bg-sky-500/10 px-5 py-3 text-sm font-bold text-sky-200">View my squad</button></div></main>}
       {activeTab === 'auction' && roomData.status === 'AUCTION' && currentAuctionPlayer && (
         <main className="max-w-7xl mx-auto w-full px-4 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
           <div className="lg:col-span-8 space-y-5">
@@ -2574,9 +2589,9 @@ export default function App() {
         <main className="max-w-7xl mx-auto w-full px-4 py-6 space-y-5 page-enter">
           <section className="rounded-2xl border border-amber-500/20 bg-[#0d1526] p-5 sm:p-7 shadow-xl">
             <p className="text-xs font-black uppercase tracking-widest text-amber-300">Auctioneer / admin</p><h1 className="mt-1 text-2xl font-black text-white">Room control desk</h1><p className="mt-1 text-sm text-slate-400">Adjust budgets, edit squads and set the next player on the block.</p>
-            {roomData.status === 'AUCTION' && <div className="mt-5 flex flex-col sm:flex-row gap-2"><select aria-label="Select next player" value={auctioneerPlayerChoice} onChange={e => setAuctioneerPlayerChoice(e.target.value)} className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white"><option value="">Choose a player to bring up next…</option>{Object.values(roomData.players).filter(p => p.status === 'AVAILABLE' && p.id !== roomData.auction.currentPlayerId).sort((a,b) => b.ovr-a.ovr).map(p => <option key={p.id} value={p.id}>{p.name} · {p.pos} · OVR {p.ovr}</option>)}</select><button onClick={handleAuctioneerPickNext} disabled={!auctioneerPlayerChoice || loadingAction} className="rounded-xl bg-amber-400 px-4 py-2.5 text-sm font-black text-slate-950 disabled:opacity-40">Bring to auction</button></div>}
+            {roomData.status === 'AUCTION' && <div className="mt-5 flex flex-col gap-3"><div className="flex flex-wrap gap-2">{[["ALL","All"],["FWD","Attackers"],["MID","Midfielders"],["DEF","Defenders"],["GK","Keepers"]].map(([pos,label]) => <button type="button" key={pos} onClick={() => setAuctioneerPositionFilter(pos)} className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-bold text-slate-200 hover:border-amber-400">{label} · {pos === "ALL" ? Object.values(availablePositionCounts).reduce((sum,n) => sum+n,0) : availablePositionCounts[pos]}</button>)}<input aria-label="Search players" value={auctioneerPlayerSearch} onChange={e => setAuctioneerPlayerSearch(e.target.value)} placeholder="Search by name…" className="min-w-[180px] flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white" /></div><select aria-label="Select next player" value={auctioneerPlayerChoice} onChange={e => setAuctioneerPlayerChoice(e.target.value)} className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-white"><option value="">Choose a player to bring up next…</option>{auctioneerPickerPlayers.map(p => <option key={p.id} value={p.id}>{p.name} · {p.pos} · OVR {p.ovr}</option>)}</select><button onClick={handleAuctioneerPickNext} disabled={!auctioneerPlayerChoice || loadingAction} className="rounded-xl bg-amber-400 px-4 py-2.5 text-sm font-black text-slate-950 disabled:opacity-40">Bring to auction</button></div>}
           </section>
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">{teamList.map(team => <section key={team.id} className="rounded-2xl border border-slate-800 bg-[#0d1526] p-4"><div className="flex items-center justify-between gap-3"><div><h2 className="font-black text-white">{team.teamName}</h2><p className="text-xs text-slate-400">{team.managerName} · {team.roster.length}/{roomData.settings.squadSize} players</p></div><div className="flex items-center gap-1"><button onClick={() => handleAuctioneerBudget(team.id, -10)} className="rounded-lg border border-slate-700 px-2.5 py-1.5 text-xs text-white">−$10M</button><strong className="min-w-20 text-center text-emerald-300">${team.budget}M</strong><button onClick={() => handleAuctioneerBudget(team.id, 10)} className="rounded-lg border border-slate-700 px-2.5 py-1.5 text-xs text-white">+$10M</button></div></div><div className="mt-3 flex gap-2"><select id={`admin-player-${team.id}`} className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white"><option value="">Add an available player…</option>{Object.values(roomData.players).filter(p => p.status === 'AVAILABLE').sort((a,b) => b.ovr-a.ovr).map(p => <option key={p.id} value={p.id}>{p.name} · {p.pos} · {p.ovr}</option>)}</select><button onClick={() => { const el = document.getElementById(`admin-player-${team.id}`); if (el?.value) handleAuctioneerAddPlayer(team.id, el.value); }} className="rounded-lg bg-emerald-500 px-3 py-2 text-xs font-black text-slate-950">Add · $1M</button></div><div className="mt-3 flex flex-wrap gap-2">{(team.roster || []).map(id => roomData.players[id]).filter(Boolean).map(p => <span key={p.id} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-[11px] text-slate-300">{p.name}<button aria-label={`Remove ${p.name}`} onClick={() => handleAuctioneerRemovePlayer(team.id, p.id)} className="font-black text-rose-400">×</button></span>)}</div></section>)}</div>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">{budgetBoardTeams.map(team => <section key={team.id} className="rounded-2xl border border-slate-800 bg-[#0d1526] p-4"><div className="flex items-center justify-between gap-3"><div><h2 className="font-black text-white">{team.teamName}</h2><p className="text-xs text-slate-400">{team.managerName} · {team.roster.length}/{roomData.settings.squadSize} players</p></div><div className="flex items-center gap-1"><button onClick={() => handleAuctioneerBudget(team.id, -10)} className="rounded-lg border border-slate-700 px-2.5 py-1.5 text-xs text-white">−$10M</button><strong className="min-w-20 text-center text-emerald-300">${team.budget}M</strong><button onClick={() => handleAuctioneerBudget(team.id, 10)} className="rounded-lg border border-slate-700 px-2.5 py-1.5 text-xs text-white">+$10M</button></div></div><div className="mt-3 flex gap-2"><select id={`admin-player-${team.id}`} className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-white"><option value="">Add an available player…</option>{Object.values(roomData.players).filter(p => p.status === 'AVAILABLE').sort((a,b) => b.ovr-a.ovr).map(p => <option key={p.id} value={p.id}>{p.name} · {p.pos} · {p.ovr}</option>)}</select><button onClick={() => { const el = document.getElementById(`admin-player-${team.id}`); if (el?.value) handleAuctioneerAddPlayer(team.id, el.value); }} className="rounded-lg bg-emerald-500 px-3 py-2 text-xs font-black text-slate-950">Add · $1M</button></div><div className="mt-3 flex flex-wrap gap-2">{(team.roster || []).map(id => roomData.players[id]).filter(Boolean).map(p => <span key={p.id} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-[11px] text-slate-300">{p.name}<button aria-label={`Remove ${p.name}`} onClick={() => handleAuctioneerRemovePlayer(team.id, p.id)} className="font-black text-rose-400">×</button></span>)}</div></section>)}</div>
         </main>
       )}
 
