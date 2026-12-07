@@ -2595,6 +2595,19 @@ export default function App() {
         </main>
       )}
 
+      {activeTab === 'tactics' && roomData.status === 'TACTICS' && isHost && roomData.settings.hostMode === 'auctioneer' && (() => {
+ const allConfirmed = Object.values(teamsMap).every(team => team.isAI || team.tacticsConfirmed);
+ const confirmedCount = Object.values(teamsMap).filter(team => team.isAI || team.tacticsConfirmed).length;
+ return <main className="max-w-6xl mx-auto w-full px-4 py-6 space-y-5">
+  <section className="rounded-2xl border border-amber-500/20 bg-[#0d1526] p-6">
+   <h1 className="text-2xl font-black text-white">Auctioneer · season setup</h1>
+   <p className="mt-2 text-sm text-slate-400">Lineups confirmed: {confirmedCount}/{teamList.length}</p>
+   <div className="mt-4 grid gap-3 sm:grid-cols-2">{teamList.map(team => <article key={team.id} className="rounded-xl border border-slate-800 bg-slate-950 p-4"><div className="flex justify-between"><strong className="text-white">{team.teamName}</strong><span className={team.isAI || team.tacticsConfirmed ? 'text-emerald-300' : 'text-amber-300'}>{team.isAI || team.tacticsConfirmed ? 'Confirmed' : 'Waiting'}</span></div><p className="mt-2 text-xs text-slate-400">{(team.startingXI || []).map(id => playersMap[id]?.name).filter(Boolean).join(' · ') || 'Lineup not set'}</p></article>)}</div>
+  </section>
+  <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-amber-500/20 bg-amber-500/5 p-5"><div><h2 className="font-black text-white">{allConfirmed ? 'All clubs are ready' : 'Waiting for lineup confirmations'}</h2><p className="mt-1 text-xs text-slate-400">{allConfirmed ? 'Starting simulates Matchday 1.' : 'Every club must confirm before the season starts.'}</p></div><button onClick={handleKickoffLeagueSeason} disabled={!allConfirmed || loadingAction} className="rounded-xl bg-amber-400 px-5 py-3 text-sm font-black text-slate-950 disabled:opacity-40"><Play className="mr-2 inline h-4 w-4"/>{loadingAction ? 'Preparing…' : 'Start season & simulate Matchday 1'}</button></section>
+ </main>;
+})()}
+
       {/* PHASE 2: STARTING XI & TACTICS */}
       {activeTab === 'tactics' && (roomData.status === 'TACTICS' || roomData.status === 'LEAGUE') && myTeam && (() => {
         const formationKey = myTeam.formation || '4-3-3';
